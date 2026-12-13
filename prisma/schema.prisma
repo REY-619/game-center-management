@@ -1,0 +1,278 @@
+// GameZone — multi-branch game center & esports lounge
+// PostgreSQL schema. Money is stored as Decimal(10,2) in the branch currency (INR).
+//
+// To use a real database:
+//   1. pnpm add -D prisma && pnpm add @prisma/client   (and approve their build scripts)
+//   2. set DATABASE_URL as a project secret
+//   3. pnpm exec prisma db push && pnpm exec tsx prisma/seed.ts
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────────────────────── Enums ─────────────────────────────
+
+enum StationCategory {
+  PS5
+  PC_VIP
+  PC_STANDARD
+  VR
+  SIM_RACING
+}
+
+enum StationStatus {
+  AVAILABLE
+  OCCUPIED
+  RESERVED
+  MAINTENANCE
+}
+
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  UNPAID
+  PARTIAL
+  PAID
+  REFUNDED
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  UPI
+  WALLET
+}
+
+enum WalletTransactionType {
+  TOPUP
+  DEBIT
+  BONUS
+}
+
+enum MenuCategory {
+  DRINK
+  SNACK
+  MEAL
+}
+
+enum UserRole {
+  CUSTOMER
+  STAFF
+  MANAGER
+  OWNER
+}
+
+enum PricingRuleKind {
+  PEAK_HOURS
+  WEEKEND
+}
+
+// ───────────────────────────── Core ─────────────────────────────
+
+model Branch {
+  id             String   @id @default(cuid())
+  slug           String   @unique
+  name           String
+  address        String
+  city           String
+  timezone       String   @default("Asia/Kolkata")
+  /// { "open": "10:00", "close": "24:00" } in branch local time
+  operatingHours Json
+  /// Fractional tax rate, e.g. 0.18 for 18% GST
+  taxRate        Decimal  @db.Decimal(5, 4)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  stations     Station[]
+  bookings     Booking[]
+  sessions     Session[]
+  pricingRules PricingRule[]
+  menuItems    MenuItem[]
+}
+
+model Station {
+  id                  String          @id @default(cuid())
+  branchId            String
+  name                String
+  category            StationCategory
+  specs               String?
+  hourlyRate          Decimal         @db.Decimal(10, 2)
+  extraControllerRate Decimal         @db.Decimal(10, 2)
+  /// Persisted operational status; OCCUPIED/RESERVED are also derived live from sessions & bookings
+  status              StationStatus   @default(AVAILABLE)
+  /// Game ids installed on this rig
+  installedGames      String[]
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  branch   Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  bookings Booking[]
+  sessions Session[]
+
+  @@unique([branchId, name])
+  @@index([branchId, category])
+  @@index([branchId, status])
+  @@index([installedGames], type: Gin)
+}
+
+model Game {
+  id         String            @id @default(cuid())
+  title      String            @unique
+  genre      String
+  coverImage String?
+  maxPlayers Int
+  platforms  StationCategory[]
+  createdAt  DateTime          @default(now())
+
+  @@index([genre])
+}
+
+model User {
+  id            String   @id @default(cuid())
+  name          String
+  email         String   @unique
+  phone         String?  @unique
+  role          UserRole @default(CUSTOMER)
+  /// Denormalised wallet balance, always equal to the sum of WalletTransaction.amount
+  walletBalance Decimal  @default(0) @db.Decimal(10, 2)
+  createdAt     DateTime @default(now())
+
+  bookings           Booking[]
+  walletTransactions WalletTransaction[]
+}
+
+model Booking {
+  id               String        @id @default(cuid())
+  /// Human-friendly ticket code encoded in the QR ticket, e.g. GZ-7K3QF
+  code             String        @unique
+  branchId         String
+  stationId        String
+  userId           String?
+  customerName     String
+  customerEmail    String
+  customerPhone    String?
+  startTime        DateTime
+  endTime          DateTime
+  playerCount      Int           @default(1)
+  extraControllers Int           @default(0)
+  /// [{ itemId, name, unitPrice, qty }]
+  snacks           Json          @default("[]")
+  status           BookingStatus @default(PENDING)
+  totalAmount      Decimal       @db.Decimal(10, 2)
+  paymentStatus    PaymentStatus @default(UNPAID)
+  paymentMethod    PaymentMethod?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  branch  Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  station Station   @relation(fields: [stationId], references: [id], onDelete: Restrict)
+  user    User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  session Session?
+
+  // Overlap checks: WHERE stationId = ? AND startTime < :end AND endTime > :start AND status IN (...)
+  @@index([stationId, startTime, endTime])
+  @@index([branchId, startTime])
+  @@index([status])
+  @@index([userId])
+}
+
+model Session {
+  id                      String    @id @default(cuid())
+  bookingId               String?   @unique
+  branchId                String
+  stationId               String
+  customerName            String
+  playerCount             Int       @default(1)
+  extraControllers        Int       @default(0)
+  actualStartTime         DateTime
+  /// null = open-ended session billed on actual time
+  scheduledEndTime        DateTime?
+  pausedAt                DateTime?
+  accumulatedPauseSeconds Int       @default(0)
+  /// [{ itemId, name, unitPrice, qty }]
+  fnbItems                Json      @default("[]")
+  endedAt                 DateTime?
+  finalBillAmount         Decimal?  @db.Decimal(10, 2)
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
+
+  booking  Booking?  @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  branch   Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  station  Station   @relation(fields: [stationId], references: [id], onDelete: Restrict)
+  payments Payment[]
+
+  @@index([branchId, endedAt])
+  @@index([stationId, endedAt])
+}
+
+model Payment {
+  id        String        @id @default(cuid())
+  sessionId String
+  method    PaymentMethod
+  amount    Decimal       @db.Decimal(10, 2)
+  reference String?
+  createdAt DateTime      @default(now())
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
+}
+
+model WalletTransaction {
+  id        String                @id @default(cuid())
+  userId    String
+  /// Positive for TOPUP/BONUS, negative for DEBIT
+  amount    Decimal               @db.Decimal(10, 2)
+  type      WalletTransactionType
+  note      String?
+  createdAt DateTime              @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+model MenuItem {
+  id       String       @id @default(cuid())
+  branchId String?
+  name     String
+  category MenuCategory
+  price    Decimal      @db.Decimal(10, 2)
+  active   Boolean      @default(true)
+
+  branch Branch? @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@index([branchId, active])
+}
+
+model PricingRule {
+  id         String          @id @default(cuid())
+  /// null = applies to all branches
+  branchId   String?
+  name       String
+  kind       PricingRuleKind
+  /// 1.2 = +20%
+  multiplier Decimal         @db.Decimal(4, 2)
+  /// "18:00" — PEAK_HOURS only, branch local time
+  startTime  String?
+  /// "23:00" — PEAK_HOURS only
+  endTime    String?
+  /// 0 = Sunday … 6 = Saturday
+  daysOfWeek Int[]
+  active     Boolean         @default(true)
+
+  branch Branch? @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@index([branchId, active])
+}

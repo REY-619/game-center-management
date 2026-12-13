@@ -18,3 +18,4 @@ next-env.d.ts
 
 # Fimo local credentials
 .fimo/*.local.json
+.data/

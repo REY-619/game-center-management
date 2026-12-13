@@ -12,6 +12,10 @@
     "home": {
       "label": "Home",
       "path": "/"
+    },
+    "pos": {
+      "label": "Staff POS",
+      "path": "/pos"
     }
   },
   "version": "4",
