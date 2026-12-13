@@ -1,18 +1,18 @@
 // GameZone — multi-branch game center & esports lounge
 // PostgreSQL schema. Money is stored as Decimal(10,2) in the branch currency (INR).
 //
-// To use a real database:
-//   1. pnpm add -D prisma && pnpm add @prisma/client   (and approve their build scripts)
-//   2. set DATABASE_URL as a project secret
-//   3. pnpm exec prisma db push && pnpm exec tsx prisma/seed.ts
+// The app switches to PostgreSQL as soon as DATABASE_URL is set (a private variable in Fimo).
+// On first connection it creates these tables (prisma/migrations/0001_init) and seeds demo data.
+// Later schema changes: edit this file, then `pnpm db:migrate:dev --name <change>` locally and
+// `pnpm db:migrate` against the target database.
 
 generator client {
-  provider = "prisma-client-js"
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
 }
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
 }
 
 // ───────────────────────────── Enums ─────────────────────────────
