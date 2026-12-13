@@ -4,5 +4,8 @@ strictDepBuilds: true
 allowBuilds:
   esbuild: true
   fimo: true
+  # Official Prisma packages: fetch the schema engine used by `prisma migrate`.
+  '@prisma/engines': true
+  prisma: true
 
 packages: []

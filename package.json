@@ -5,10 +5,16 @@
   "type": "module",
   "scripts": {
     "dev": "next dev",
-    "build": "npx fimo@2.22.0 validate --json && next build",
+    "build": "prisma generate && node scripts/embed-migrations.mjs && npx fimo@2.22.0 validate --json && next build",
     "start": "next start",
+    "postinstall": "prisma generate && node scripts/embed-migrations.mjs",
     "lint": "oxlint --deny-warnings",
-    "typecheck": "next typegen && tsc --noEmit"
+    "typecheck": "prisma generate && node scripts/embed-migrations.mjs && next typegen && tsc --noEmit",
+    "db:migrate": "prisma migrate deploy",
+    "db:migrate:dev": "prisma migrate dev",
+    "db:seed": "tsx prisma/seed.ts",
+    "db:studio": "prisma studio",
+    "db:generate": "prisma generate && node scripts/embed-migrations.mjs"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.3.4",
@@ -27,14 +33,20 @@
     "react-dom": "^19.2.7",
     "tailwind-merge": "^3.7.3",
     "tailwindcss": "^4.3.5",
-    "zod": "^4.4.3"
+    "zod": "^4.4.3",
+    "prisma": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "@prisma/adapter-pg": "7.10.1",
+    "pg": "8.23.1"
   },
   "devDependencies": {
     "@types/node": "^24.12.0",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
     "oxlint": "^1.55.0",
-    "typescript": "7.0.2"
+    "typescript": "7.0.2",
+    "@types/pg": "8.23.1",
+    "tsx": "4.23.16"
   },
   "engines": {
     "node": ">=22.22.0"

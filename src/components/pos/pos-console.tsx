@@ -13,6 +13,7 @@ import {
   Ticket,
   UserPlus,
   Wrench,
+  Database,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
@@ -49,6 +50,8 @@ interface PosState {
   menu: MenuItem[];
   pricingRules: PricingRule[];
   members: User[];
+  storage: 'postgres' | 'memory';
+  canReset: boolean;
   serverTime: string;
 }
 
@@ -180,19 +183,35 @@ export function PosConsole() {
               <span className="text-success">{free} FREE</span>
               {alerts ? <span className="text-warning">{alerts} ENDING</span> : null}
             </div>
+            <span
+              className={cn(
+                'hidden items-center gap-1.5 rounded-md border px-2 py-1 font-mono text-[11px] uppercase tracking-wider sm:inline-flex',
+                state.storage === 'postgres' ? 'border-success/30 text-success' : 'border-warning/30 text-warning',
+              )}
+              title={
+                state.storage === 'postgres'
+                  ? 'Bookings and sessions are saved in PostgreSQL'
+                  : 'Demo memory: data resets when the server restarts'
+              }
+            >
+              <Database className="size-3" />
+              {state.storage === 'postgres' ? 'Saved' : 'Demo'}
+            </span>
             <div className="hidden font-mono text-lg tabular text-foreground lg:block">{formatLocalTime(new Date(now).toISOString(), state.branch.timezone)}</div>
             <Button onClick={() => setWalkIn({ open: true })}>
               <UserPlus /> Walk-in
             </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              title="Reset demo data"
-              aria-label="Reset demo data"
-              onClick={() => run(() => api('/api/pos/reset', { json: {} }), 'Demo data reset')}
-            >
-              <RotateCcw />
-            </Button>
+            {state.canReset ? (
+              <Button
+                variant="ghost"
+                size="icon"
+                title="Reset demo data"
+                aria-label="Reset demo data"
+                onClick={() => run(() => api('/api/pos/reset', { json: {} }), 'Demo data reset')}
+              >
+                <RotateCcw />
+              </Button>
+            ) : null}
           </div>
         </div>
       </header>
