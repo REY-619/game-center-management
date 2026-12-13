@@ -8,7 +8,7 @@ import { SiteHeader } from '@/components/site-header';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Badge, Card } from '@/components/ui/primitives';
-import { CATEGORY_LABEL, type Game, STATION_CATEGORIES, formatINR } from '@/lib/domain';
+import { CATEGORY_LABEL, type Game, STATION_CATEGORIES, adjustmentLabel, formatINR, scheduleLabel } from '@/lib/domain';
 import { api, cn } from '@/lib/utils';
 
 const GENRE_HUES: Record<string, string> = {
@@ -166,14 +166,18 @@ export function Storefront() {
             })}
           </div>
           <p className="mt-4 flex flex-wrap gap-x-6 gap-y-1 text-sm text-muted">
-            {catalog.pricingRules.map((r) => (
-              <span key={r.id} className="inline-flex items-center gap-2">
-                <Zap className="size-3.5 text-violet" />
-                {r.name}: +{Math.round((r.multiplier - 1) * 100)}%
-                {r.startTime ? ` (${r.startTime}–${r.endTime})` : ' (Sat–Sun)'}
-              </span>
-            ))}
-            <span>Prices exclude 18% GST.</span>
+            {catalog.pricingRules
+              .filter((r) => r.active && r.type !== 'BASE_RATE')
+              .map((r) => (
+                <span key={r.id} className="inline-flex items-center gap-2">
+                  <Zap className={r.type === 'PEAK_HOUR' ? 'size-3.5 text-violet' : 'size-3.5 text-cyan'} />
+                  {r.name}: {adjustmentLabel(r)}
+                  {r.type === 'GROUP_PACKAGE'
+                    ? ` (${r.minHours}h+ on ${r.minStations}+ ${r.category ? CATEGORY_LABEL[r.category] : ''} stations)`.replace('  ', ' ')
+                    : ` (${scheduleLabel(r)})`}
+                </span>
+              ))}
+            <span>Prices exclude GST.</span>
           </p>
         </section>
       ) : null}

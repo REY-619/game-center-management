@@ -340,6 +340,7 @@ export async function getPosState(branchId: string) {
         )
         .sort((a, b) => a.startTime.localeCompare(b.startTime)),
       menu: db.menu,
+      games: db.games.map(({ id, title }) => ({ id, title })),
       pricingRules: db.pricingRules,
       members: db.users,
       storage: storageMode(),

@@ -185,7 +185,7 @@ export async function getOverview(scope: Scope) {
   for (const t of tabs) perBranch.get(t.branchId)!.pending += t.due;
 
   // ── Utilization by tier (today) and peak hours (last 7 days) ──
-  const hourMinutes = new Array(24).fill(0) as number[];
+  const hourMinutes: number[] = Array.from({ length: 24 }, () => 0);
   const weekStart = now - 7 * DAY;
   for (const s of sessions) {
     const end = s.endedAt ?? now;
@@ -266,6 +266,7 @@ export async function getOverview(scope: Scope) {
     scope,
     serverTime: new Date(now).toISOString(),
     storage: storageMode(),
+    branches,
     kpis: {
       occupancy: openStations.length ? Math.round((occupied / openStations.length) * 100) : 0,
       occupied,
@@ -483,7 +484,7 @@ export async function deleteStation(stationId: string, ctx: Ctx) {
     if (upcomingOn(db, s.id, now)) throw new StoreError(`${s.name} has upcoming bookings. Cancel or move them first.`, 409);
     // Stations with past bookings or sessions are kept by the database (history); the driver reports it.
     if (db.bookings.some((b) => b.stationId === s.id) || db.sessions.some((x) => x.stationId === s.id)) {
-      throw new StoreError(`${s.name} has booking history, so it can’t be deleted. Put it into maintenance instead.`, 409);
+      throw new StoreError(`${s.name} has booking history, so it can't be deleted. Put it into maintenance instead.`, 409);
     }
     db.stations = db.stations.filter((x) => x.id !== stationId);
     return { deleted: stationId };
