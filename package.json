@@ -1,0 +1,35 @@
+{
+  "name": "fimo-template",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev",
+    "build": "npx fimo@2.22.0 validate --json && next build",
+    "start": "next start",
+    "lint": "oxlint --deny-warnings",
+    "typecheck": "next typegen && tsc --noEmit"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "5.108.2",
+    "fimo": "2.22.0",
+    "fimo-analytics": "2.22.0",
+    "fimo-next": "2.22.0",
+    "fimo-react": "2.22.0",
+    "next": "16.4.6",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "^24.12.0",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
+    "oxlint": "^1.55.0",
+    "typescript": "7.0.2"
+  },
+  "engines": {
+    "node": ">=22.22.0"
+  },
+  "packageManager": "pnpm@10.26.0"
+}

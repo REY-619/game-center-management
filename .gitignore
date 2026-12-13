@@ -1,0 +1,20 @@
+# System files
+.DS_Store
+
+# Dependencies
+node_modules/
+
+# Build outputs
+.next/
+out/
+.vercel/
+next-env.d.ts
+*.tsbuildinfo
+
+# Env
+.env
+.env.*
+!.env.example
+
+# Fimo local credentials
+.fimo/*.local.json

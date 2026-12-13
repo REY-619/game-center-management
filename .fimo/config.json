@@ -1,0 +1,21 @@
+{
+  "runtime": {
+    "framework": "nextjs"
+  },
+  "i18n": {
+    "defaultLocale": "en",
+    "locales": [
+      "en"
+    ]
+  },
+  "routes": {
+    "home": {
+      "label": "Home",
+      "path": "/"
+    }
+  },
+  "version": "4",
+  "seo": {
+    "siteName": "corporate-teal-grouse-a07edbbf23"
+  }
+}

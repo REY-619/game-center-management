@@ -1,0 +1,137 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
+:root {
+  color-scheme: light;
+  -webkit-text-size-adjust: 100%;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  line-height: 1.5;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: #fff;
+}
+
+.starter {
+  position: relative;
+  min-height: 100vh;
+  overflow: hidden;
+  background: #fff;
+}
+
+.starter-main {
+  display: flex;
+  min-height: 100vh;
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+  margin: 0 auto;
+  padding: 4rem 1.5rem;
+}
+
+.starter-panel {
+  width: 100%;
+  max-width: 48rem;
+}
+
+.starter-logo {
+  display: block;
+  height: 1.5rem;
+  width: auto;
+  margin-bottom: 2rem;
+  pointer-events: none;
+}
+
+.starter-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2rem;
+  /* Tailwind zinc-500, so this renders identically to the React Router starter. */
+  color: oklch(0.552 0.016 285.938);
+}
+
+.starter-body p {
+  margin: 0;
+}
+
+.starter-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 2rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.starter-steps li {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.starter-icon {
+  display: none;
+  height: 1rem;
+  width: 1rem;
+  flex-shrink: 0;
+}
+
+.starter-agents {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.starter-agents img {
+  display: block;
+  height: 1.25rem;
+  width: auto;
+  pointer-events: none;
+}
+
+.starter-rule {
+  height: 0;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid rgb(24 24 27 / 10%);
+}
+
+.starter-links {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+.starter-links a {
+  color: inherit;
+  text-decoration: none;
+}
+
+@media (min-width: 40rem) {
+  .starter-steps {
+    gap: 1rem;
+  }
+
+  .starter-steps li {
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .starter-icon {
+    display: block;
+  }
+
+  .starter-links {
+    flex-direction: row;
+  }
+}

@@ -1,0 +1,8 @@
+# Keep dependency-script decisions explicit across local, Preview, and production installs.
+
+strictDepBuilds: true
+allowBuilds:
+  esbuild: true
+  fimo: true
+
+packages: []
