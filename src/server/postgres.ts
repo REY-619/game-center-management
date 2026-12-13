@@ -18,6 +18,7 @@ import type {
 } from '@/lib/domain';
 
 import { type Db, buildSeed } from './seed-data';
+import { StoreError } from './store-error';
 
 /**
  * PostgreSQL driver for the store (used whenever DATABASE_URL is set).
@@ -148,13 +149,23 @@ const branchRow = (b: Branch) => ({ ...b, operatingHours: json(b.operatingHours)
 const gameRow = (x: Game) => ({ ...x });
 const stationRow = (s: Station) => ({ ...s });
 const menuRow = (m: MenuItem) => ({ id: m.id, name: m.name, category: m.category, price: m.price });
-const ruleRow = (r: PricingRule) => ({ ...r });
+/** Keeps the legacy kind/multiplier columns meaningful for deployments older than the rate card engine. */
+const ruleRow = (r: PricingRule) => {
+  const window = r.type === 'PEAK_HOUR' || r.type === 'HAPPY_HOUR';
+  const legacy = window && r.adjustmentType === 'PERCENT' ? Math.min(99.99, Math.max(0, 1 + r.adjustmentValue / 100)) : 1;
+  return {
+    ...r,
+    kind: (r.startTime && r.endTime ? 'PEAK_HOURS' : 'WEEKEND') as 'PEAK_HOURS' | 'WEEKEND',
+    multiplier: Math.round(legacy * 100) / 100,
+  };
+};
 const userRow = (u: User) => ({ id: u.id, name: u.name, email: u.email, phone: u.phone, walletBalance: u.walletBalance });
 const bookingRow = (b: Booking) => ({
   ...b,
   snacks: json(b.snacks),
   startTime: new Date(b.startTime),
   endTime: new Date(b.endTime),
+  refundedAt: date(b.refundedAt),
   createdAt: new Date(b.createdAt),
 });
 const sessionRow = ({ payments: _payments, ...s }: PlaySession) => ({
@@ -164,6 +175,7 @@ const sessionRow = ({ payments: _payments, ...s }: PlaySession) => ({
   scheduledEndTime: date(s.scheduledEndTime),
   pausedAt: date(s.pausedAt),
   endedAt: date(s.endedAt),
+  refundedAt: date(s.refundedAt),
 });
 const paymentRow = (sessionId: string, p: PlaySession['payments'][number]) => ({
   sessionId,
@@ -193,7 +205,12 @@ async function loadDb(tx: Client, now: number): Promise<Db> {
       },
       orderBy: { startTime: 'asc' },
     }),
-    tx.session.findMany({ where: { endedAt: null }, orderBy: { actualStartTime: 'asc' } }),
+    // Running sessions, plus the last two days of settled ones (receipts and refunds).
+    tx.session.findMany({
+      where: { OR: [{ endedAt: null }, { endedAt: { gt: new Date(now - 2 * DAY) } }] },
+      include: { payments: { orderBy: { createdAt: 'asc' } } },
+      orderBy: { actualStartTime: 'asc' },
+    }),
   ]);
   return {
     branches: branches.map((b) => ({
@@ -230,9 +247,15 @@ async function loadDb(tx: Client, now: number): Promise<Db> {
     pricingRules: rules.map((r) => ({
       id: r.id,
       branchId: r.branchId,
+      category: r.category,
       name: r.name,
-      kind: r.kind,
-      multiplier: num(r.multiplier),
+      type: r.type,
+      adjustmentType: r.adjustmentType,
+      adjustmentValue: num(r.adjustmentValue),
+      baseHourlyRate: r.baseHourlyRate == null ? null : num(r.baseHourlyRate),
+      extraControllerRate: r.extraControllerRate == null ? null : num(r.extraControllerRate),
+      minHours: r.minHours,
+      minStations: r.minStations,
       startTime: r.startTime,
       endTime: r.endTime,
       daysOfWeek: r.daysOfWeek,
@@ -256,6 +279,9 @@ async function loadDb(tx: Client, now: number): Promise<Db> {
       totalAmount: num(b.totalAmount),
       paymentStatus: b.paymentStatus,
       paymentMethod: b.paymentMethod,
+      gameId: b.gameId,
+      groupSize: b.groupSize,
+      refundedAt: b.refundedAt ? iso(b.refundedAt) : null,
       createdAt: iso(b.createdAt),
     })),
     sessions: sessions.map((s) => ({
@@ -273,7 +299,14 @@ async function loadDb(tx: Client, now: number): Promise<Db> {
       fnbItems: s.fnbItems as unknown as FnbLine[],
       endedAt: s.endedAt ? iso(s.endedAt) : null,
       finalBillAmount: s.finalBillAmount == null ? null : num(s.finalBillAmount),
-      payments: [],
+      gameId: s.gameId,
+      refundedAt: s.refundedAt ? iso(s.refundedAt) : null,
+      refundAmount: s.refundAmount == null ? null : num(s.refundAmount),
+      payments: s.payments.map((p) => ({
+        method: p.method,
+        amount: num(p.amount),
+        userId: p.reference?.startsWith('wallet:') ? p.reference.slice(7) : null,
+      })),
     })),
     // Wallet history is append-only: nothing to load, new entries are inserted on save.
     walletTransactions: [],
@@ -329,6 +362,17 @@ async function save(tx: Prisma.TransactionClient, before: Snapshot, db: Db) {
     const fresh = s.payments.slice(known).map((p) => paymentRow(s.id, p));
     if (fresh.length) await tx.payment.createMany({ data: fresh });
   }
+  // Catalog rows the operation removed (admin deletes). Children first.
+  const removed = (key: 'pricingRules' | 'menu' | 'stations' | 'games' | 'branches') => {
+    const keep = new Set((db[key] as { id: string }[]).map((r) => r.id));
+    return [...before[key].keys()].filter((id) => !keep.has(id));
+  };
+  const gone = { rules: removed('pricingRules'), menu: removed('menu'), stations: removed('stations'), games: removed('games'), branches: removed('branches') };
+  if (gone.rules.length) await tx.pricingRule.deleteMany({ where: { id: { in: gone.rules } } });
+  if (gone.menu.length) await tx.menuItem.deleteMany({ where: { id: { in: gone.menu } } });
+  if (gone.stations.length) await tx.station.deleteMany({ where: { id: { in: gone.stations } } });
+  if (gone.games.length) await tx.game.deleteMany({ where: { id: { in: gone.games } } });
+  if (gone.branches.length) await tx.branch.deleteMany({ where: { id: { in: gone.branches } } });
 }
 
 // ───────────────────────────── Public driver API ─────────────────────────────
@@ -341,7 +385,8 @@ export async function read<T>(fn: (db: Db, now: number) => T): Promise<T> {
 
 export async function write<T>(fn: (db: Db, now: number) => T): Promise<T> {
   const prisma = await ready();
-  return prisma.$transaction(
+  return prisma
+    .$transaction(
     async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(${WRITE_LOCK})`;
       const now = Date.now();
@@ -352,7 +397,122 @@ export async function write<T>(fn: (db: Db, now: number) => T): Promise<T> {
       return result;
     },
     { maxWait: 10_000, timeout: 20_000 },
-  );
+  )
+    .catch((err: unknown) => {
+      throw friendlyDbError(err);
+    });
+}
+
+/** Constraint violations become readable 409s; anything else is rethrown untouched. */
+function friendlyDbError(err: unknown) {
+  const code = (err as { code?: string })?.code;
+  if (code === 'P2003') {
+    return new StoreError('This record still has booking or session history, so it can’t be deleted. Put a station into maintenance instead.', 409);
+  }
+  if (code === 'P2002') return new StoreError('That name is already taken.', 409);
+  return err;
+}
+
+export interface HistoryRows {
+  sessions: {
+    id: string;
+    branchId: string;
+    stationId: string;
+    bookingId: string | null;
+    gameId: string | null;
+    start: number;
+    endedAt: number | null;
+    pausedSeconds: number;
+    paid: number;
+    refund: number;
+    refundedAt: number | null;
+  }[];
+  bookings: {
+    id: string;
+    branchId: string;
+    stationId: string;
+    gameId: string | null;
+    start: number;
+    end: number;
+    status: Booking['status'];
+    paymentStatus: Booking['paymentStatus'];
+    totalAmount: number;
+    createdAt: number;
+    refundedAt: number | null;
+  }[];
+}
+
+/** Sessions and bookings touching [since, now] — the raw rows behind the owner dashboard. */
+export async function history(since: Date): Promise<HistoryRows> {
+  const prisma = await ready();
+  const [sessions, bookings, sums] = await Promise.all([
+    prisma.session.findMany({
+      where: { OR: [{ endedAt: null }, { actualStartTime: { gte: since } }, { endedAt: { gte: since } }, { refundedAt: { gte: since } }] },
+      select: {
+        id: true,
+        branchId: true,
+        stationId: true,
+        bookingId: true,
+        gameId: true,
+        actualStartTime: true,
+        endedAt: true,
+        accumulatedPauseSeconds: true,
+        refundAmount: true,
+        refundedAt: true,
+      },
+    }),
+    prisma.booking.findMany({
+      where: { OR: [{ createdAt: { gte: since } }, { startTime: { gte: since } }, { refundedAt: { gte: since } }] },
+      select: {
+        id: true,
+        branchId: true,
+        stationId: true,
+        gameId: true,
+        startTime: true,
+        endTime: true,
+        status: true,
+        paymentStatus: true,
+        totalAmount: true,
+        createdAt: true,
+        refundedAt: true,
+      },
+    }),
+    // Collected per session (refund rows are negative and tracked separately on the session).
+    prisma.payment.groupBy({
+      by: ['sessionId'],
+      where: { amount: { gt: 0 }, session: { OR: [{ endedAt: { gte: since } }, { refundedAt: { gte: since } }] } },
+      _sum: { amount: true },
+    }),
+  ]);
+  const paid = new Map(sums.map((r) => [r.sessionId, num(r._sum.amount ?? 0)]));
+  return {
+    sessions: sessions.map((s) => ({
+      id: s.id,
+      branchId: s.branchId,
+      stationId: s.stationId,
+      bookingId: s.bookingId,
+      gameId: s.gameId,
+      start: s.actualStartTime.getTime(),
+      endedAt: s.endedAt?.getTime() ?? null,
+      pausedSeconds: s.accumulatedPauseSeconds,
+      paid: paid.get(s.id) ?? 0,
+      refund: s.refundAmount == null ? 0 : num(s.refundAmount),
+      refundedAt: s.refundedAt?.getTime() ?? null,
+    })),
+    bookings: bookings.map((b) => ({
+      id: b.id,
+      branchId: b.branchId,
+      stationId: b.stationId,
+      gameId: b.gameId,
+      start: b.startTime.getTime(),
+      end: b.endTime.getTime(),
+      status: b.status,
+      paymentStatus: b.paymentStatus,
+      totalAmount: num(b.totalAmount),
+      createdAt: b.createdAt.getTime(),
+      refundedAt: b.refundedAt?.getTime() ?? null,
+    })),
+  };
 }
 
 export async function reset() {

@@ -14,6 +14,9 @@ export async function api<T>(url: string, init?: RequestInit & { json?: unknown 
     cache: 'no-store',
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error((data as { error?: string }).error ?? `Request failed (${res.status})`);
+  if (!res.ok) {
+    const { error, code } = data as { error?: string; code?: string };
+    throw Object.assign(new Error(error ?? `Request failed (${res.status})`), { code, status: res.status });
+  }
   return data as T;
 }

@@ -16,6 +16,10 @@
     "pos": {
       "label": "Staff POS",
       "path": "/pos"
+    },
+    "admin": {
+      "label": "Owner Admin",
+      "path": "/admin"
     }
   },
   "version": "4",

@@ -48,6 +48,7 @@ interface PosState {
   sessions: PlaySession[];
   upcomingBookings: Booking[];
   menu: MenuItem[];
+  games: { id: string; title: string }[];
   pricingRules: PricingRule[];
   members: User[];
   storage: 'postgres' | 'memory';
@@ -280,6 +281,7 @@ export function PosConsole() {
         open={walkIn.open}
         initialStationId={walkIn.stationId}
         stations={state.stations}
+        games={state.games}
         onOpenChange={(open) => setWalkIn({ open })}
         onStart={async (body) => {
           const ok = await run(() => api('/api/pos/sessions', { json: body }), 'Session started');
@@ -360,7 +362,7 @@ function StationCard({
   const fnbTotal = session?.fnbItems.reduce((s, f) => s + f.unitPrice * f.qty, 0) ?? 0;
 
   const ring = {
-    idle: station.status === 'MAINTENANCE' ? 'border-border opacity-60' : station.status === 'RESERVED' ? 'border-warning/30' : 'border-border',
+    idle: station.status === 'MAINTENANCE' ? 'border-dashed border-border opacity-50 grayscale' : station.status === 'RESERVED' ? 'border-warning/30' : 'border-border',
     ok: 'border-cyan/40 shadow-[0_0_40px_-16px] shadow-cyan/50',
     open: 'border-violet/40 shadow-[0_0_40px_-16px] shadow-violet/50',
     paused: 'border-zinc-600',
@@ -478,12 +480,14 @@ function WalkInDialog({
   open,
   initialStationId,
   stations,
+  games,
   onOpenChange,
   onStart,
 }: {
   open: boolean;
   initialStationId?: string;
   stations: Station[];
+  games: { id: string; title: string }[];
   onOpenChange: (o: boolean) => void;
   onStart: (body: object) => void;
 }) {
@@ -492,10 +496,12 @@ function WalkInDialog({
   const [name, setName] = useState('');
   const [players, setPlayers] = useState(1);
   const [controllers, setControllers] = useState(0);
+  const [gameId, setGameId] = useState('');
 
   useEffect(() => {
     if (open) {
       setStationId(initialStationId ?? freeStations[0]?.id ?? '');
+      setGameId('');
       setName('');
       setPlayers(1);
       setControllers(0);
@@ -504,8 +510,9 @@ function WalkInDialog({
   }, [open, initialStationId]);
 
   const station = stations.find((s) => s.id === stationId);
+  const installed = games.filter((g) => station?.installedGames.includes(g.id));
   const start = (durationMinutes: number | null) =>
-    onStart({ stationId, durationMinutes, customerName: name || 'Walk-in', playerCount: players, extraControllers: controllers });
+    onStart({ stationId, durationMinutes, customerName: name || 'Walk-in', playerCount: players, extraControllers: controllers, gameId: gameId || null });
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -532,6 +539,24 @@ function WalkInDialog({
               {freeStations.length === 0 ? <p className="col-span-full text-sm text-muted">Every station is busy right now.</p> : null}
             </div>
           </div>
+          {installed.length ? (
+            <div>
+              <Label htmlFor="wi-game">Game (optional)</Label>
+              <select
+                id="wi-game"
+                value={installed.some((g) => g.id === gameId) ? gameId : ''}
+                onChange={(e) => setGameId(e.target.value)}
+                className="h-10 w-full cursor-pointer rounded-lg border border-border bg-background/60 px-3 text-sm text-foreground outline-none focus:border-cyan/60"
+              >
+                <option value="">Not sure yet</option>
+                {installed.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="sm:col-span-1">
               <Label htmlFor="wi-name">Customer (optional)</Label>

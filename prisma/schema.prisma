@@ -73,9 +73,28 @@ enum UserRole {
   OWNER
 }
 
+/// Legacy rule kind, kept in sync for apps deployed before the rate card engine (use PricingRule.type).
 enum PricingRuleKind {
   PEAK_HOURS
   WEEKEND
+}
+
+enum PricingRuleType {
+  /// Rate card: base hourly + extra controller rate for a station category; syncs the stations' rates
+  BASE_RATE
+  /// Surcharge window (e.g. +25% Fri–Sun 18:00–23:00)
+  PEAK_HOUR
+  /// Discount window (e.g. -20% Mon–Thu 11:00–16:00)
+  HAPPY_HOUR
+  /// Flat or % rate for long multi-station bookings (minHours / minStations)
+  GROUP_PACKAGE
+}
+
+enum AdjustmentType {
+  /// adjustmentValue is a percentage: 25 = +25%, -20 = -20%
+  PERCENT
+  /// adjustmentValue is ₹ per station-hour (a surcharge/discount for windows, the package rate for GROUP_PACKAGE)
+  FLAT
 }
 
 // ───────────────────────────── Core ─────────────────────────────
@@ -135,6 +154,9 @@ model Game {
   platforms  StationCategory[]
   createdAt  DateTime          @default(now())
 
+  bookings Booking[]
+  sessions Session[]
+
   @@index([genre])
 }
 
@@ -153,9 +175,9 @@ model User {
 }
 
 model Booking {
-  id               String        @id @default(cuid())
+  id               String         @id @default(cuid())
   /// Human-friendly ticket code encoded in the QR ticket, e.g. GZ-7K3QF
-  code             String        @unique
+  code             String         @unique
   branchId         String
   stationId        String
   userId           String?
@@ -164,20 +186,26 @@ model Booking {
   customerPhone    String?
   startTime        DateTime
   endTime          DateTime
-  playerCount      Int           @default(1)
-  extraControllers Int           @default(0)
+  playerCount      Int            @default(1)
+  extraControllers Int            @default(0)
   /// [{ itemId, name, unitPrice, qty }]
-  snacks           Json          @default("[]")
-  status           BookingStatus @default(PENDING)
-  totalAmount      Decimal       @db.Decimal(10, 2)
-  paymentStatus    PaymentStatus @default(UNPAID)
+  snacks           Json           @default("[]")
+  status           BookingStatus  @default(PENDING)
+  totalAmount      Decimal        @db.Decimal(10, 2)
+  paymentStatus    PaymentStatus  @default(UNPAID)
   paymentMethod    PaymentMethod?
-  createdAt        DateTime      @default(now())
-  updatedAt        DateTime      @updatedAt
+  /// Game picked at checkout, for Top Played Games
+  gameId           String?
+  /// Stations booked together in one checkout (GROUP_PACKAGE pricing)
+  groupSize        Int            @default(1)
+  refundedAt       DateTime?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
 
-  branch  Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  station Station   @relation(fields: [stationId], references: [id], onDelete: Restrict)
-  user    User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  branch  Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  station Station  @relation(fields: [stationId], references: [id], onDelete: Restrict)
+  user    User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  game    Game?    @relation(fields: [gameId], references: [id], onDelete: SetNull)
   session Session?
 
   // Overlap checks: WHERE stationId = ? AND startTime < :end AND endTime > :start AND status IN (...)
@@ -185,6 +213,8 @@ model Booking {
   @@index([branchId, startTime])
   @@index([status])
   @@index([userId])
+  @@index([gameId])
+  @@index([createdAt])
 }
 
 model Session {
@@ -207,13 +237,20 @@ model Session {
   createdAt               DateTime  @default(now())
   updatedAt               DateTime  @updatedAt
 
+  /// Game the customer played, for Top Played Games
+  gameId       String?
+  refundedAt   DateTime?
+  refundAmount Decimal?  @db.Decimal(10, 2)
+
   booking  Booking?  @relation(fields: [bookingId], references: [id], onDelete: SetNull)
   branch   Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
   station  Station   @relation(fields: [stationId], references: [id], onDelete: Restrict)
+  game     Game?     @relation(fields: [gameId], references: [id], onDelete: SetNull)
   payments Payment[]
 
   @@index([branchId, endedAt])
   @@index([stationId, endedAt])
+  @@index([gameId])
 }
 
 model Payment {
@@ -257,22 +294,38 @@ model MenuItem {
 }
 
 model PricingRule {
-  id         String          @id @default(cuid())
+  id                  String           @id @default(cuid())
   /// null = applies to all branches
-  branchId   String?
-  name       String
-  kind       PricingRuleKind
-  /// 1.2 = +20%
-  multiplier Decimal         @db.Decimal(4, 2)
-  /// "18:00" — PEAK_HOURS only, branch local time
-  startTime  String?
-  /// "23:00" — PEAK_HOURS only
-  endTime    String?
-  /// 0 = Sunday … 6 = Saturday
-  daysOfWeek Int[]
-  active     Boolean         @default(true)
+  branchId            String?
+  /// null = applies to every station category
+  category            StationCategory?
+  name                String
+  type                PricingRuleType  @default(PEAK_HOUR)
+  adjustmentType      AdjustmentType   @default(PERCENT)
+  adjustmentValue     Decimal          @default(0) @db.Decimal(10, 2)
+  /// BASE_RATE only
+  baseHourlyRate      Decimal?         @db.Decimal(10, 2)
+  /// BASE_RATE only
+  extraControllerRate Decimal?         @db.Decimal(10, 2)
+  /// GROUP_PACKAGE only: minimum booked hours per station
+  minHours            Int?
+  /// GROUP_PACKAGE only: minimum stations booked together
+  minStations         Int?
+  /// "18:00" branch local time; with endTime, limits PEAK_HOUR / HAPPY_HOUR to a window (may cross midnight)
+  startTime           String?
+  endTime             String?
+  /// 0 = Sunday … 6 = Saturday; empty = every day
+  daysOfWeek          Int[]
+  active              Boolean          @default(true)
+  /// Legacy mirror of type/adjustment for older deployments: WEEKEND = no time window
+  kind                PricingRuleKind  @default(PEAK_HOURS)
+  /// Legacy mirror: 1 + percent/100 for % windows, 1 otherwise
+  multiplier          Decimal          @default(1) @db.Decimal(4, 2)
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @default(now()) @updatedAt
 
   branch Branch? @relation(fields: [branchId], references: [id], onDelete: Cascade)
 
   @@index([branchId, active])
+  @@index([type, category])
 }

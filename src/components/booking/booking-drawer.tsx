@@ -48,6 +48,7 @@ interface Slot {
   availableStationIds: string[];
   fromPrice: number | null;
   peak: boolean;
+  deal: boolean;
 }
 
 const STEPS = ['Branch', 'Station', 'Date & time', 'Extras', 'Checkout'] as const;
@@ -90,6 +91,8 @@ function BookingFlow({ catalog, prefill, onBooked }: { catalog: Catalog; prefill
   const [slots, setSlots] = useState<Slot[] | null>(null);
   const [slot, setSlot] = useState<Slot | null>(null);
   const [players, setPlayers] = useState(1);
+  /** Stations booked side by side (category mode only); unlocks group packages */
+  const [group, setGroup] = useState(1);
   const [controllers, setControllers] = useState(0);
   const [snacks, setSnacks] = useState<Record<string, number>>({});
   const [customer, setCustomer] = useState({ name: '', email: '', phone: '' });
@@ -97,7 +100,7 @@ function BookingFlow({ catalog, prefill, onBooked }: { catalog: Catalog; prefill
   const [card, setCard] = useState({ number: '4242 4242 4242 4242', exp: '12/28', cvc: '123' });
   const [paying, setPaying] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [ticket, setTicket] = useState<{ booking: Booking; station: Station; branch: Branch } | null>(null);
+  const [ticket, setTicket] = useState<{ booking: Booking; bookings?: Booking[]; station: Station; stations?: Station[]; branch: Branch } | null>(null);
 
   const matchesGame = (s: Station) => !game || s.installedGames.includes(game.id);
   const branchStations = catalog.stations.filter((s) => s.branchId === branchId && matchesGame(s));
@@ -111,14 +114,17 @@ function BookingFlow({ catalog, prefill, onBooked }: { catalog: Catalog; prefill
     const qs = new URLSearchParams({ branchId, date, durationMinutes: String(duration) });
     if (stationId) qs.set('stationId', stationId);
     else if (category) qs.set('category', category);
+    if (!stationId && group > 1) qs.set('stations', String(group));
     api<{ slots: Slot[] }>(`/api/availability?${qs}`)
       .then((r) => !cancelled && setSlots(r.slots))
       .catch((e: Error) => !cancelled && setError(e.message));
     return () => {
       cancelled = true;
     };
-  }, [step, branchId, category, stationId, date, duration]);
+  }, [step, branchId, category, stationId, date, duration, group]);
 
+  const groupCount = stationId ? 1 : group;
+  const groupMax = Math.max(1, Math.min(8, branchStations.filter((s) => s.category === category && s.status !== 'MAINTENANCE').length));
   const quoteStation =
     catalog.stations.find((s) => s.id === stationId) ??
     catalog.stations.find((s) => s.id === slot?.availableStationIds[0]) ??
@@ -129,10 +135,10 @@ function BookingFlow({ catalog, prefill, onBooked }: { catalog: Catalog; prefill
   const quote = useMemo(
     () =>
       branch && quoteStation && slot
-        ? bookingQuote({ station: quoteStation, branch, rules: catalog.pricingRules, start: new Date(slot.start), minutes: duration, extraControllers: controllers, snacks: snackLines })
+        ? bookingQuote({ station: quoteStation, branch, rules: catalog.pricingRules, start: new Date(slot.start), minutes: duration, extraControllers: controllers, snacks: snackLines, groupSize: groupCount })
         : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [branch, quoteStation, slot, duration, controllers, JSON.stringify(snackLines), catalog.pricingRules],
+    [branch, quoteStation, slot, duration, controllers, JSON.stringify(snackLines), catalog.pricingRules, groupCount],
   );
 
   const days = Array.from({ length: 7 }, (_, i) => localDay(branch?.timezone ?? 'Asia/Kolkata', new Date(Date.now() + i * 86_400_000)));
@@ -143,11 +149,13 @@ function BookingFlow({ catalog, prefill, onBooked }: { catalog: Catalog; prefill
     setError(null);
     try {
       await new Promise((r) => setTimeout(r, 900)); // gateway handshake
-      const res = await api<{ booking: Booking; station: Station; branch: Branch }>('/api/bookings', {
+      const res = await api<{ booking: Booking; bookings: Booking[]; station: Station; stations: Station[]; branch: Branch }>('/api/bookings', {
         json: {
           branchId,
-          stationId: stationId || slot.availableStationIds[0],
+          stationId: groupCount > 1 ? undefined : stationId || slot.availableStationIds[0],
           category: category || undefined,
+          stations: groupCount > 1 ? groupCount : undefined,
+          gameId: game?.id,
           start: slot.start,
           durationMinutes: duration,
           playerCount: players,
@@ -343,11 +351,34 @@ function BookingFlow({ catalog, prefill, onBooked }: { catalog: Catalog; prefill
                 ))}
               </div>
             </div>
+            {!stationId && groupMax > 1 ? (
+              <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-surface p-4">
+                <div>
+                  <div className="text-sm font-medium">Stations side by side</div>
+                  <div className="text-xs text-muted">Booking for a group? Party packages kick in on longer multi-station bookings.</div>
+                </div>
+                <Stepper
+                  label="stations"
+                  value={group}
+                  min={1}
+                  max={groupMax}
+                  onChange={(n) => {
+                    setGroup(n);
+                    setSlot(null);
+                  }}
+                />
+              </div>
+            ) : null}
             <div>
               <div className="mb-1.5 flex items-center justify-between">
                 <Label className="mb-0">Start time</Label>
-                <span className="flex items-center gap-1.5 text-[11px] text-subtle">
-                  <span className="size-1.5 rounded-full bg-violet" /> peak / weekend pricing
+                <span className="flex items-center gap-3 text-[11px] text-subtle">
+                  <span className="flex items-center gap-1.5">
+                    <span className="size-1.5 rounded-full bg-violet" /> peak pricing
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="size-1.5 rounded-full bg-success" /> deal
+                  </span>
                 </span>
               </div>
               {!slots ? (
@@ -380,6 +411,7 @@ function BookingFlow({ catalog, prefill, onBooked }: { catalog: Catalog; prefill
                           <div className="font-mono text-[10px] text-muted">{formatINR(s.fromPrice)}</div>
                         ) : null}
                         {s.peak && !disabled ? <span className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-violet" /> : null}
+                        {s.deal && !s.peak && !disabled ? <span className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-success" /> : null}
                       </button>
                     );
                   })}
@@ -502,6 +534,7 @@ function BookingFlow({ catalog, prefill, onBooked }: { catalog: Catalog; prefill
           <ChevronLeft /> Back
         </Button>
         <div className="flex items-center gap-4">
+          {quote && step >= 2 && quote.deal ? <Badge tone="success">Deal</Badge> : null}
           {quote && step >= 2 ? <span className="font-mono text-lg font-semibold tabular">{formatINR(quote.total)}</span> : null}
           {step < 4 ? (
             <Button onClick={() => setStep((s) => s + 1)} disabled={!canNext}>
@@ -543,7 +576,9 @@ export function QuoteTable({ quote, taxRate }: { quote: { lines: { label: string
   );
 }
 
-function Ticket({ booking, station, branch }: { booking: Booking; station: Station; branch: Branch }) {
+function Ticket({ booking, bookings, station, stations, branch }: { booking: Booking; bookings?: Booking[]; station: Station; stations?: Station[]; branch: Branch }) {
+  const extra = (bookings ?? []).slice(1);
+  const paid = (bookings ?? [booking]).reduce((sum, b) => sum + b.totalAmount, 0);
   return (
     <div className="px-6 py-8">
       <div className="mx-auto mb-6 flex size-12 items-center justify-center rounded-full bg-success/15 text-success">
@@ -559,12 +594,17 @@ function Ticket({ booking, station, branch }: { booking: Booking; station: Stati
           <div className="text-center font-mono text-2xl font-bold tracking-[0.2em] text-cyan">{booking.code}</div>
           <div className="grid grid-cols-2 gap-3 text-sm">
             <Info k="Branch" v={branch.name} />
-            <Info k="Station" v={station.name} />
+            <Info k={stations && stations.length > 1 ? 'Stations' : 'Station'} v={stations && stations.length > 1 ? stations.map((s) => s.name).join(', ') : station.name} />
             <Info k="Date" v={formatLocalDate(booking.startTime, branch.timezone)} />
             <Info k="Time" v={`${formatLocalTime(booking.startTime, branch.timezone)} – ${formatLocalTime(booking.endTime, branch.timezone)}`} />
             <Info k="Players" v={String(booking.playerCount)} />
-            <Info k="Paid" v={formatINR(booking.totalAmount)} />
+            <Info k="Paid" v={formatINR(paid)} />
           </div>
+          {extra.length ? (
+            <p className="border-t border-dashed border-border pt-3 text-center text-xs text-muted">
+              Group check-in codes: <span className="font-mono text-cyan">{extra.map((b) => b.code).join(' · ')}</span>
+            </p>
+          ) : null}
         </div>
       </div>
       <div className="mt-6 flex justify-center">

@@ -24,6 +24,8 @@ const Body = z.object({
     method: z.enum(['CARD', 'UPI', 'WALLET']),
     cardNumber: z.string().max(23).optional(),
   }),
+  stations: z.number().int().min(1).max(6).optional(),
+  gameId: z.string().max(64).optional(),
 });
 
 export const POST = (req: Request) => handle(async () => createBooking(Body.parse(await req.json())));

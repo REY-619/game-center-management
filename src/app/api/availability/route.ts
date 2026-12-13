@@ -13,6 +13,7 @@ const Query = z.object({
   durationMinutes: z.coerce.number().int().min(60).max(240).multipleOf(30),
   category: z.enum(STATION_CATEGORIES).optional(),
   stationId: z.string().optional(),
+  stations: z.coerce.number().int().min(1).max(6).optional(),
 });
 
 export const GET = (req: NextRequest) =>
