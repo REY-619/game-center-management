@@ -4,7 +4,8 @@ import type { MetadataRoute } from 'next';
 
 export default function robots(): MetadataRoute.Robots {
   return {
-    rules: { userAgent: '*', allow: '/' },
+    // Staff screens and the JSON API are not for search engines.
+    rules: { userAgent: '*', allow: '/', disallow: ['/admin', '/pos', '/api/'] },
     sitemap: buildCanonicalUrl(getFimoSeo()?.url, '/sitemap.xml'),
   };
 }

@@ -71,14 +71,35 @@ export interface MenuItem {
   price: number;
 }
 
+export const PRICING_RULE_TYPES = ['BASE_RATE', 'PEAK_HOUR', 'HAPPY_HOUR', 'GROUP_PACKAGE'] as const;
+export type PricingRuleType = (typeof PRICING_RULE_TYPES)[number];
+export type AdjustmentType = 'PERCENT' | 'FLAT';
+
+export const RULE_TYPE_LABEL: Record<PricingRuleType, string> = {
+  BASE_RATE: 'Base rate',
+  PEAK_HOUR: 'Peak hour',
+  HAPPY_HOUR: 'Happy hour',
+  GROUP_PACKAGE: 'Group package',
+};
+
 export interface PricingRule {
   id: string;
+  /** null = every branch */
   branchId: string | null;
+  /** null = every station category */
+  category: StationCategory | null;
   name: string;
-  kind: 'PEAK_HOURS' | 'WEEKEND';
-  multiplier: number;
+  type: PricingRuleType;
+  adjustmentType: AdjustmentType;
+  /** PERCENT: 25 = +25%, -20 = -20%. FLAT: ₹ per station-hour (package rate for GROUP_PACKAGE). */
+  adjustmentValue: number;
+  baseHourlyRate: number | null;
+  extraControllerRate: number | null;
+  minHours: number | null;
+  minStations: number | null;
   startTime: string | null;
   endTime: string | null;
+  /** 0 = Sunday … 6 = Saturday; empty = every day */
   daysOfWeek: number[];
   active: boolean;
 }
@@ -101,6 +122,10 @@ export interface Booking {
   totalAmount: number;
   paymentStatus: PaymentStatus;
   paymentMethod: PaymentMethod | null;
+  gameId: string | null;
+  /** Stations booked together in one checkout */
+  groupSize: number;
+  refundedAt: string | null;
   createdAt: string;
 }
 
@@ -125,6 +150,9 @@ export interface PlaySession {
   fnbItems: FnbLine[];
   endedAt: string | null;
   finalBillAmount: number | null;
+  gameId: string | null;
+  refundedAt: string | null;
+  refundAmount: number | null;
   payments: Payment[];
 }
 
@@ -210,38 +238,133 @@ const toMinutes = (hhmm: string) => {
 
 // ───────────────────────────── Pricing ─────────────────────────────
 
-/** Multiplier active at an instant for a branch (rules stack multiplicatively). */
-export function multiplierAt(date: Date, branch: Branch, rules: PricingRule[]): number {
-  const { minutes, weekday } = localClock(branch.timezone, date);
-  let m = 1;
-  for (const r of rules) {
-    if (!r.active || (r.branchId && r.branchId !== branch.id)) continue;
-    if (r.daysOfWeek.length && !r.daysOfWeek.includes(weekday)) continue;
-    if (r.kind === 'PEAK_HOURS' && r.startTime && r.endTime) {
-      const s = toMinutes(r.startTime);
-      const e = toMinutes(r.endTime);
-      const inWindow = s <= e ? minutes >= s && minutes < e : minutes >= s || minutes < e;
-      if (!inWindow) continue;
-    }
-    m *= r.multiplier;
-  }
-  return m;
-}
+export const DAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-/** Time charge for a station over [start, start+minutes), priced per 15-minute slice. */
-export function timeCharge(station: Station, branch: Branch, rules: PricingRule[], start: Date, minutes: number) {
+/** Does a rule cover this branch and station category? */
+export function ruleCovers(r: PricingRule, branchId: string, category: StationCategory) {
+  return r.active && (!r.branchId || r.branchId === branchId) && (!r.category || r.category === category);
+}
+
+/** Is a PEAK_HOUR / HAPPY_HOUR rule in effect at this instant (branch local time)? */
+export function windowActive(r: PricingRule, date: Date, branch: Branch) {
+  if (r.type !== 'PEAK_HOUR' && r.type !== 'HAPPY_HOUR') return false;
+  const { minutes, weekday } = localClock(branch.timezone, date);
+  if (r.startTime && r.endTime) {
+    const s = toMinutes(r.startTime);
+    const e = toMinutes(r.endTime);
+    const inWindow = s <= e ? minutes >= s && minutes < e : minutes >= s || minutes < e;
+    if (!inWindow) return false;
+    // A window that crosses midnight belongs to the day it started on.
+    const day = s > e && minutes < e ? (weekday + 6) % 7 : weekday;
+    return !r.daysOfWeek.length || r.daysOfWeek.includes(day);
+  }
+  return !r.daysOfWeek.length || r.daysOfWeek.includes(weekday);
+}
+
+/** "+25%", "−20%", "+₹50/h", "₹150/h" */
+export function adjustmentLabel(r: Pick<PricingRule, 'type' | 'adjustmentType' | 'adjustmentValue'>) {
+  const v = r.adjustmentValue;
+  if (r.type === 'GROUP_PACKAGE' && r.adjustmentType === 'FLAT') return `₹${v}/station-h`;
+  const sign = v > 0 ? '+' : v < 0 ? '−' : '±';
+  return r.adjustmentType === 'PERCENT' ? `${sign}${Math.abs(v)}%` : `${sign}₹${Math.abs(v)}/h`;
+}
+
+export function scheduleLabel(r: Pick<PricingRule, 'daysOfWeek' | 'startTime' | 'endTime'>) {
+  const days = r.daysOfWeek.length === 0 || r.daysOfWeek.length === 7 ? 'Every day' : daysLabel(r.daysOfWeek);
+  return r.startTime && r.endTime ? `${days} · ${r.startTime}–${r.endTime}` : days;
+}
+
+function daysLabel(days: number[]) {
+  // Monday-first order, contiguous runs collapsed: [5,6,0] → "Fri–Sun"
+  const order = [1, 2, 3, 4, 5, 6, 0];
+  const idx = order.map((d) => days.includes(d));
+  const runs: string[] = [];
+  for (let i = 0; i < 7; i++) {
+    if (!idx[i]) continue;
+    let j = i;
+    while (j + 1 < 7 && idx[j + 1]) j++;
+    runs.push(j - i >= 2 ? `${DAY_SHORT[order[i]]}–${DAY_SHORT[order[j]]}` : order.slice(i, j + 1).map((d) => DAY_SHORT[d]).join(', '));
+    i = j;
+  }
+  return runs.join(', ');
+}
+
+/** Best GROUP_PACKAGE rule for a booking of `stations` stations × `minutes`, or null. */
+export function groupPackageFor(station: Station, rules: PricingRule[], minutes: number, stations: number) {
+  let best: { rule: PricingRule; hourly: number } | null = null;
+  for (const r of rules) {
+    if (r.type !== 'GROUP_PACKAGE' || !ruleCovers(r, station.branchId, station.category)) continue;
+    if (minutes < (r.minHours ?? 3) * 60 || stations < (r.minStations ?? 2)) continue;
+    const hourly = r.adjustmentType === 'FLAT' ? r.adjustmentValue : station.hourlyRate * (1 + r.adjustmentValue / 100);
+    if (!best || hourly < best.hourly) best = { rule: r, hourly: Math.max(0, hourly) };
+  }
+  return best;
+}
+
+export interface TimeCharge {
+  amount: number;
+  /** minutes billed above the base rate */
+  peakMinutes: number;
+  /** minutes billed below the base rate */
+  discountMinutes: number;
+  /** "60 min Weekend prime +25% · Party pack ₹150/station-h" */
+  detail: string | null;
+  packageName: string | null;
+}
+
+/**
+ * Time charge for one station over [start, start+minutes), priced per 15-minute slice.
+ * A qualifying group package replaces the hourly rate (and the time windows); otherwise every
+ * PEAK_HOUR / HAPPY_HOUR rule active in a slice applies: percentages add up, flat ₹/h adjustments add up.
+ */
+export function timeCharge(
+  station: Station,
+  branch: Branch,
+  rules: PricingRule[],
+  start: Date,
+  minutes: number,
+  groupSize = 1,
+): TimeCharge {
+  const pkg = groupPackageFor(station, rules, minutes, groupSize);
+  if (pkg) {
+    return {
+      amount: round2((pkg.hourly / 60) * minutes),
+      peakMinutes: 0,
+      discountMinutes: pkg.hourly < station.hourlyRate ? minutes : 0,
+      detail: `${pkg.rule.name} · ${adjustmentLabel(pkg.rule)} (${groupSize} stations)`,
+      packageName: pkg.rule.name,
+    };
+  }
+  const windows = rules.filter(
+    (r) => (r.type === 'PEAK_HOUR' || r.type === 'HAPPY_HOUR') && ruleCovers(r, branch.id, station.category),
+  );
   const slice = 15;
   let total = 0;
   let peakMinutes = 0;
+  let discountMinutes = 0;
+  const used = new Map<string, { rule: PricingRule; minutes: number }>();
   for (let t = 0; t < minutes; t += slice) {
     const len = Math.min(slice, minutes - t);
-    const m = multiplierAt(new Date(start.getTime() + t * MINUTE), branch, rules);
-    if (m > 1) peakMinutes += len;
-    total += (station.hourlyRate / 60) * len * m;
+    const at = new Date(start.getTime() + t * MINUTE);
+    let pct = 0;
+    let flat = 0;
+    for (const r of windows) {
+      if (!windowActive(r, at, branch)) continue;
+      if (r.adjustmentType === 'PERCENT') pct += r.adjustmentValue;
+      else flat += r.adjustmentValue;
+      const u = used.get(r.id) ?? { rule: r, minutes: 0 };
+      u.minutes += len;
+      used.set(r.id, u);
+    }
+    const rate = Math.max(0, station.hourlyRate * (1 + pct / 100) + flat);
+    if (rate > station.hourlyRate) peakMinutes += len;
+    if (rate < station.hourlyRate) discountMinutes += len;
+    total += (rate / 60) * len;
   }
-  return { amount: round2(total), peakMinutes };
+  const detail = [...used.values()].map((u) => `${u.minutes} min ${u.rule.name} ${adjustmentLabel(u.rule)}`).join(' · ');
+  return { amount: round2(total), peakMinutes, discountMinutes, detail: detail || null, packageName: null };
 }
 
 export interface QuoteLine {
@@ -271,14 +394,20 @@ export function bookingQuote(args: {
   minutes: number;
   extraControllers: number;
   snacks: FnbLine[];
-}): Quote {
+  /** Stations booked together in the checkout (qualifies group packages) */
+  groupSize?: number;
+  /** How many of those stations this quote covers: groupSize for the checkout, 1 per booking record */
+  stations?: number;
+}): Quote & { peak: boolean; deal: boolean } {
   const { station, branch, rules, start, minutes, extraControllers, snacks } = args;
-  const time = timeCharge(station, branch, rules, start, minutes);
+  const groupSize = args.groupSize ?? 1;
+  const count = args.stations ?? groupSize;
+  const time = timeCharge(station, branch, rules, start, minutes, groupSize);
   const lines: QuoteLine[] = [
     {
-      label: `${station.name} · ${minutes / 60}h`,
-      amount: time.amount,
-      detail: time.peakMinutes ? `${time.peakMinutes} min at peak/weekend rate` : undefined,
+      label: `${count > 1 ? `${CATEGORY_LABEL[station.category]} × ${count}` : station.name} · ${minutes / 60}h`,
+      amount: round2(time.amount * count),
+      detail: time.detail ?? undefined,
     },
   ];
   if (extraControllers > 0) {
@@ -288,7 +417,7 @@ export function bookingQuote(args: {
     });
   }
   for (const s of snacks) lines.push({ label: `${s.name} × ${s.qty}`, amount: round2(s.unitPrice * s.qty) });
-  return buildQuote(lines, branch.taxRate);
+  return { ...buildQuote(lines, branch.taxRate), peak: time.peakMinutes > 0, deal: time.discountMinutes > 0 };
 }
 
 // ───────────────────────────── Live session math ─────────────────────────────
@@ -331,14 +460,14 @@ export function sessionBill(args: {
   }
   billableMinutes = Math.round(billableMinutes);
   const start = new Date(session.actualStartTime);
-  const time = timeCharge(station, branch, rules, start, billableMinutes);
+  const time = timeCharge(station, branch, rules, start, billableMinutes, booking?.groupSize ?? 1);
   const h = Math.floor(billableMinutes / 60);
   const m = billableMinutes % 60;
   const lines: QuoteLine[] = [
     {
       label: `Play time · ${h}h ${String(m).padStart(2, '0')}m`,
       amount: time.amount,
-      detail: `${station.name} @ ₹${station.hourlyRate}/h${time.peakMinutes ? ` · ${time.peakMinutes} min peak/weekend` : ''}`,
+      detail: `${station.name} @ ₹${station.hourlyRate}/h${time.detail ? ` · ${time.detail}` : ''}`,
     },
   ];
   if (session.extraControllers > 0) {

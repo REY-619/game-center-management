@@ -29,14 +29,9 @@ import { type Db, buildSeed } from './seed-data';
 const MIN = 60_000;
 const SNAPSHOT = '.data/gamezone.json';
 
-export class StoreError extends Error {
-  constructor(
-    message: string,
-    public status = 400,
-  ) {
-    super(message);
-  }
-}
+import { StoreError } from './store-error';
+
+export { StoreError };
 
 export type StorageMode = 'postgres' | 'memory';
 export const storageMode = (): StorageMode => (process.env.DATABASE_URL ? 'postgres' : 'memory');
@@ -73,12 +68,12 @@ async function persist(db: Db) {
 
 // ── Driver switch ──
 
-async function read<T>(fn: (db: Db, now: number) => T): Promise<T> {
+export async function read<T>(fn: (db: Db, now: number) => T): Promise<T> {
   if (storageMode() === 'postgres') return (await import('./postgres')).read(fn);
   return fn(await load(), Date.now());
 }
 
-async function write<T>(fn: (db: Db, now: number) => T): Promise<T> {
+export async function write<T>(fn: (db: Db, now: number) => T): Promise<T> {
   if (storageMode() === 'postgres') return (await import('./postgres')).write(fn);
   // One write at a time, on a copy: a failed operation leaves the data untouched.
   const run = async () => {
@@ -94,14 +89,14 @@ async function write<T>(fn: (db: Db, now: number) => T): Promise<T> {
   return next;
 }
 
-const id = (prefix: string) => `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
+export const id = (prefix: string) => `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
 const ticketCode = () =>
   'GZ-' +
   Array.from({ length: 5 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join('');
 
 // ───────────────────────────── Derived state ─────────────────────────────
 
-const activeSessions = (db: Db) => db.sessions.filter((s) => !s.endedAt);
+export const activeSessions = (db: Db) => db.sessions.filter((s) => !s.endedAt);
 const BLOCKING: Booking['status'][] = ['PENDING', 'CONFIRMED', 'ACTIVE'];
 
 function sessionBusyUntil(s: PlaySession, now: number) {
@@ -170,6 +165,8 @@ export interface AvailabilityQuery {
   durationMinutes: number;
   category?: StationCategory;
   stationId?: string;
+  /** Stations wanted side by side (group bookings) */
+  stations?: number;
 }
 
 export async function getAvailability(q: AvailabilityQuery) {
@@ -188,18 +185,22 @@ export async function getAvailability(q: AvailabilityQuery) {
     for (let start = open; start + q.durationMinutes * MIN <= close; start += 30 * MIN) {
       const end = start + q.durationMinutes * MIN;
       const past = start < now;
-      const free = past ? [] : candidates.filter((s) => !isBusy(db, s.id, start, end, now)).map((s) => s.id);
+      const want = q.stations ?? 1;
+      const freeAll = past ? [] : candidates.filter((s) => !isBusy(db, s.id, start, end, now)).map((s) => s.id);
+      const free = freeAll.length >= want ? freeAll : [];
       const priced = candidates.find((s) => s.id === free[0]) ?? candidates[0];
       const quote = priced
-        ? bookingQuote({ station: priced, branch, rules: db.pricingRules, start: new Date(start), minutes: q.durationMinutes, extraControllers: 0, snacks: [] })
+        ? bookingQuote({ station: priced, branch, rules: db.pricingRules, start: new Date(start), minutes: q.durationMinutes, extraControllers: 0, snacks: [], groupSize: want, stations: 1 })
         : null;
       slots.push({
         start: new Date(start).toISOString(),
         end: new Date(end).toISOString(),
         past,
         availableStationIds: free,
+        /** per station */
         fromPrice: quote?.total ?? null,
-        peak: quote?.lines[0]?.detail != null,
+        peak: quote?.peak ?? false,
+        deal: quote?.deal ?? false,
       });
     }
     return { branchId: branch.id, date: q.date, durationMinutes: q.durationMinutes, slots };
@@ -219,6 +220,9 @@ export interface CreateBookingInput {
   snacks: { itemId: string; qty: number }[];
   customer: { name: string; email: string; phone?: string };
   payment: { method: 'CARD' | 'UPI' | 'WALLET'; cardNumber?: string };
+  /** Book this many stations of the category side by side (group packages apply) */
+  stations?: number;
+  gameId?: string;
 }
 
 function fnbLines(db: Db, items: { itemId: string; qty: number }[]): FnbLine[] {
@@ -249,11 +253,25 @@ export async function createBooking(input: CreateBookingInput) {
         s.status !== 'MAINTENANCE' &&
         (input.stationId ? s.id === input.stationId : input.category ? s.category === input.category : true),
     );
-    const station = pool.find((s) => !isBusy(db, s.id, start, end, now));
-    if (!station) throw new StoreError('Sorry — that slot was just taken. Please pick another time.', 409);
+    const groupSize = input.stationId ? 1 : Math.max(1, input.stations ?? 1);
+    const picked = pool.filter((s) => !isBusy(db, s.id, start, end, now)).slice(0, groupSize);
+    if (picked.length < groupSize) {
+      throw new StoreError(
+        groupSize > 1 ? `Only ${picked.length} of ${groupSize} stations are free then. Pick another time or fewer stations.` : 'Sorry — that slot was just taken. Please pick another time.',
+        409,
+      );
+    }
+    const station = picked[0];
+    const game = input.gameId ? db.games.find((g) => g.id === input.gameId) : undefined;
+    if (input.gameId && !game) throw new StoreError('Unknown game');
 
     const snacks = fnbLines(db, input.snacks);
-    const quote = bookingQuote({ station, branch, rules: db.pricingRules, start: new Date(start), minutes: input.durationMinutes, extraControllers: input.extraControllers, snacks });
+    const quoteArgs = { branch, rules: db.pricingRules, start: new Date(start), minutes: input.durationMinutes, groupSize };
+    const quote = bookingQuote({ ...quoteArgs, station, extraControllers: input.extraControllers, snacks, stations: groupSize });
+    // One booking per station; the first carries the controllers and snacks.
+    const parts = picked.map((st, i) =>
+      bookingQuote({ ...quoteArgs, station: st, extraControllers: i === 0 ? input.extraControllers : 0, snacks: i === 0 ? snacks : [], stations: 1 }),
+    );
 
     // Mock payment gateway
     const { payment } = input;
@@ -272,28 +290,31 @@ export async function createBooking(input: CreateBookingInput) {
       db.walletTransactions.push({ id: id('wt'), userId: user.id, amount: -quote.total, type: 'DEBIT', note: 'Booking', createdAt: new Date(now).toISOString() });
     }
 
-    const booking: Booking = {
+    const bookings: Booking[] = picked.map((st, i) => ({
       id: id('bk'),
       code: ticketCode(),
       branchId: branch.id,
-      stationId: station.id,
+      stationId: st.id,
       userId,
       customerName: input.customer.name,
       customerEmail: input.customer.email,
       customerPhone: input.customer.phone || null,
       startTime: new Date(start).toISOString(),
       endTime: new Date(end).toISOString(),
-      playerCount: input.playerCount,
-      extraControllers: input.extraControllers,
-      snacks,
+      playerCount: i === 0 ? input.playerCount : 1,
+      extraControllers: i === 0 ? input.extraControllers : 0,
+      snacks: i === 0 ? snacks : [],
       status: 'CONFIRMED',
-      totalAmount: quote.total,
+      totalAmount: parts[i].total,
       paymentStatus: 'PAID',
       paymentMethod: payment.method,
+      gameId: game?.id ?? null,
+      groupSize,
+      refundedAt: null,
       createdAt: new Date(now).toISOString(),
-    };
-    db.bookings.push(booking);
-    return { booking, station, branch, quote };
+    }));
+    db.bookings.push(...bookings);
+    return { booking: bookings[0], bookings, station, stations: picked, branch, quote };
   });
 }
 
@@ -335,6 +356,7 @@ export interface StartSessionInput {
   playerCount: number;
   extraControllers: number;
   bookingId?: string;
+  gameId?: string | null;
 }
 
 export async function startSession(input: StartSessionInput) {
@@ -342,13 +364,13 @@ export async function startSession(input: StartSessionInput) {
     let booking: Booking | undefined;
     let stationId = input.stationId;
     let duration = input.durationMinutes;
-    let extras = { customerName: input.customerName, playerCount: input.playerCount, extraControllers: input.extraControllers, fnbItems: [] as FnbLine[] };
+    let extras = { customerName: input.customerName, playerCount: input.playerCount, extraControllers: input.extraControllers, fnbItems: [] as FnbLine[], gameId: input.gameId ?? null };
     if (input.bookingId) {
       booking = db.bookings.find((b) => b.id === input.bookingId);
       if (!booking || booking.status !== 'CONFIRMED') throw new StoreError('Booking is not ready for check-in.');
       stationId = booking.stationId;
       duration = (Date.parse(booking.endTime) - Date.parse(booking.startTime)) / MIN;
-      extras = { customerName: booking.customerName, playerCount: booking.playerCount, extraControllers: booking.extraControllers, fnbItems: structuredClone(booking.snacks) };
+      extras = { customerName: booking.customerName, playerCount: booking.playerCount, extraControllers: booking.extraControllers, fnbItems: structuredClone(booking.snacks), gameId: booking.gameId };
     }
     const station = db.stations.find((s) => s.id === stationId);
     if (!station) throw new StoreError('Station not found', 404);
@@ -369,8 +391,11 @@ export async function startSession(input: StartSessionInput) {
       accumulatedPauseSeconds: 0,
       endedAt: null,
       finalBillAmount: null,
+      refundedAt: null,
+      refundAmount: null,
       payments: [],
     };
+    if (extras.gameId && !db.games.some((g) => g.id === extras.gameId)) session.gameId = null;
     if (booking) booking.status = 'ACTIVE';
     db.sessions.push(session);
     return session;

@@ -12,6 +12,7 @@ const Body = z.object({
   playerCount: z.number().int().min(1).max(10).default(1),
   extraControllers: z.number().int().min(0).max(4).default(0),
   bookingId: z.string().optional(),
+  gameId: z.string().max(64).nullable().optional(),
 });
 
 export const POST = (req: Request) =>

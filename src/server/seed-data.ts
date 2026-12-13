@@ -3,12 +3,14 @@ import {
   type Branch,
   type Game,
   type MenuItem,
+  type Payment,
   type PlaySession,
   type PricingRule,
   type Station,
   type User,
   type WalletTransaction,
   bookingQuote,
+  sessionBill,
 } from '@/lib/domain';
 
 export interface Db {
@@ -92,10 +94,47 @@ const MENU: MenuItem[] = [
   { id: 'm-pizza', name: 'Margherita Pizza', category: 'MEAL', price: 380 },
 ];
 
+const rule = (r: Partial<PricingRule> & Pick<PricingRule, 'id' | 'name' | 'type'>): PricingRule => ({
+  branchId: null,
+  category: null,
+  adjustmentType: 'PERCENT',
+  adjustmentValue: 0,
+  baseHourlyRate: null,
+  extraControllerRate: null,
+  minHours: null,
+  minStations: null,
+  startTime: null,
+  endTime: null,
+  daysOfWeek: [],
+  active: true,
+  ...r,
+});
+
 const RULES: PricingRule[] = [
-  { id: 'pr-peak', branchId: null, name: 'Evening peak', kind: 'PEAK_HOURS', multiplier: 1.2, startTime: '18:00', endTime: '23:00', daysOfWeek: [], active: true },
-  { id: 'pr-weekend', branchId: null, name: 'Weekend rate', kind: 'WEEKEND', multiplier: 1.15, startTime: null, endTime: null, daysOfWeek: [0, 6], active: true },
+  rule({ id: 'pr-peak', name: 'Weekend prime time', type: 'PEAK_HOUR', adjustmentValue: 25, startTime: '18:00', endTime: '23:00', daysOfWeek: [5, 6, 0] }),
+  rule({ id: 'pr-happy', name: 'Weekday happy hour', type: 'HAPPY_HOUR', adjustmentValue: -20, startTime: '11:00', endTime: '16:00', daysOfWeek: [1, 2, 3, 4] }),
+  rule({ id: 'pr-party-ps5', name: 'PS5 party pack', type: 'GROUP_PACKAGE', category: 'PS5', adjustmentType: 'FLAT', adjustmentValue: 150, minHours: 3, minStations: 2 }),
+  rule({ id: 'pr-party-pc', name: 'LAN party pack', type: 'GROUP_PACKAGE', category: 'PC_STANDARD', adjustmentType: 'FLAT', adjustmentValue: 100, minHours: 3, minStations: 2 }),
 ];
+
+/** One rate card rule per branch × category, matching the seeded station rates. */
+function baseRateRules(stations: Station[]): PricingRule[] {
+  const seen = new Map<string, PricingRule>();
+  for (const st of stations) {
+    const key = `${st.branchId}:${st.category}`;
+    if (seen.has(key)) continue;
+    seen.set(key, rule({
+      id: `pr-base-${st.branchId.replace('br-', '')}-${st.category.toLowerCase().replace('_', '-')}`,
+      name: `${st.category.replace('_', ' ')} base rate`,
+      type: 'BASE_RATE',
+      branchId: st.branchId,
+      category: st.category,
+      baseHourlyRate: st.hourlyRate,
+      extraControllerRate: st.extraControllerRate,
+    }));
+  }
+  return [...seen.values()];
+}
 
 const USERS: User[] = [
   { id: 'u-aarav', name: 'Aarav Mehta', email: 'aarav@example.com', phone: '+91 98200 11111', walletBalance: 1500 },
@@ -143,6 +182,9 @@ export function buildSeed(now = Date.now()): Db {
       fnbItems: [],
       endedAt: null,
       finalBillAmount: null,
+      gameId: null,
+      refundedAt: null,
+      refundAmount: null,
       payments: [],
       ...extra,
     };
@@ -150,30 +192,56 @@ export function buildSeed(now = Date.now()): Db {
 
   const sessions: PlaySession[] = [
     session('se-1', 'st-b-ps1', 'Rohan & friends', 73, 120, {
+      gameId: 'g-fc25',
       playerCount: 4,
       extraControllers: 2,
       fnbItems: [{ itemId: 'm-nachos', name: 'Loaded Nachos', unitPrice: 220, qty: 1 }],
     }),
     session('se-2', 'st-b-vip1', 'Aarav Mehta', 57, 60, {
+      gameId: 'g-valorant',
       fnbItems: [{ itemId: 'm-energy', name: 'Energy Drink', unitPrice: 140, qty: 2 }],
     }),
-    session('se-3', 'st-b-sim1', 'Neha K.', 64, 60),
+    session('se-3', 'st-b-sim1', 'Neha K.', 64, 60, { gameId: 'g-f124' }),
     session('se-4', 'st-i-vip1', 'Isha Rao', 35, 120, {
+      gameId: 'g-cs2',
       pausedAt: iso(now - 4 * MIN),
       accumulatedPauseSeconds: 120,
     }),
     session('se-5', 'st-i-pc1', 'Walk-in · Dev', 48, null, {
+      gameId: 'g-fortnite',
       fnbItems: [{ itemId: 'm-cola', name: 'Cola (330ml)', unitPrice: 60, qty: 1 }],
     }),
   ];
 
+  // Sessions already settled earlier today, so the owner dashboard has history to show.
+  const rules = [...RULES, ...baseRateRules(stations)];
+  const settled: [string, string, string, number, number, string, Payment['method']][] = [
+    ['se-h1', 'st-b-ps2', 'Sana & crew', 290, 120, 'g-fc25', 'UPI'],
+    ['se-h2', 'st-b-pc1', 'Walk-in · Om', 250, 60, 'g-valorant', 'CASH'],
+    ['se-h3', 'st-b-vip2', 'Kunal', 200, 90, 'g-cs2', 'CARD'],
+    ['se-h4', 'st-i-ps1', 'Ritu & Varun', 260, 120, 'g-tekken8', 'UPI'],
+    ['se-h5', 'st-i-vr1', 'Ananya', 150, 60, 'g-beatsaber', 'CARD'],
+    ['se-h6', 'st-i-pc2', 'Walk-in · Raj', 180, 90, 'g-fortnite', 'CASH'],
+  ];
+  for (const [sid, stationId, name, startedMinAgo, durationMin, gameId, method] of settled) {
+    const s = session(sid, stationId, name, startedMinAgo, durationMin, { gameId });
+    const end = Date.parse(s.actualStartTime) + durationMin * MIN;
+    const station = stations.find((x) => x.id === stationId)!;
+    const branch = BRANCHES.find((b) => b.id === station.branchId)!;
+    const bill = sessionBill({ session: s, station, branch, rules, booking: null, now: end });
+    s.endedAt = iso(end);
+    s.finalBillAmount = bill.total;
+    s.payments = [{ method, amount: bill.due, userId: null }];
+    sessions.push(s);
+  }
+
   // Upcoming bookings later today (branch local time), rounded to the next half hour.
   const bookings: Booking[] = [];
-  const addBooking = (code: string, stationId: string, name: string, offsetMin: number, durationMin: number, players = 1) => {
+  const addBooking = (code: string, stationId: string, name: string, offsetMin: number, durationMin: number, players = 1, gameId: string | null = null) => {
     const station = stations.find((s) => s.id === stationId)!;
     const branch = BRANCHES.find((b) => b.id === station.branchId)!;
     const start = Math.ceil((now + offsetMin * MIN) / (30 * MIN)) * 30 * MIN;
-    const quote = bookingQuote({ station, branch, rules: RULES, start: new Date(start), minutes: durationMin, extraControllers: 0, snacks: [] });
+    const quote = bookingQuote({ station, branch, rules, start: new Date(start), minutes: durationMin, extraControllers: 0, snacks: [] });
     bookings.push({
       id: `bk-${code.toLowerCase()}`,
       code,
@@ -192,13 +260,16 @@ export function buildSeed(now = Date.now()): Db {
       totalAmount: quote.total,
       paymentStatus: 'PAID',
       paymentMethod: 'UPI',
+      gameId,
+      groupSize: 1,
+      refundedAt: null,
       createdAt: iso(now - 24 * 60 * MIN),
     });
   };
-  addBooking('GZ-4F7KQ', 'st-b-ps2', 'Kabir Singh', 20, 120, 3);
-  addBooking('GZ-9M2XP', 'st-b-vip2', 'Tanvi Shah', 90, 60);
-  addBooking('GZ-7H3LD', 'st-i-vr1', 'Arjun Nair', 25, 60);
-  addBooking('GZ-2Q8WN', 'st-i-ps1', 'Meera Iyer', 150, 180, 4);
+  addBooking('GZ-4F7KQ', 'st-b-ps2', 'Kabir Singh', 20, 120, 3, 'g-cod');
+  addBooking('GZ-9M2XP', 'st-b-vip2', 'Tanvi Shah', 90, 60, 1, 'g-valorant');
+  addBooking('GZ-7H3LD', 'st-i-vr1', 'Arjun Nair', 25, 60, 1, 'g-alyx');
+  addBooking('GZ-2Q8WN', 'st-i-ps1', 'Meera Iyer', 150, 180, 4, 'g-fc25');
 
   const walletTransactions: WalletTransaction[] = USERS.map((u, i) => ({
     id: `wt-${i}`,
@@ -218,6 +289,6 @@ export function buildSeed(now = Date.now()): Db {
     sessions,
     walletTransactions,
     menu: structuredClone(MENU),
-    pricingRules: structuredClone(RULES),
+    pricingRules: structuredClone(rules),
   };
 }
