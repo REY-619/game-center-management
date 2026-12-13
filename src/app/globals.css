@@ -1,137 +1,84 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-background: #09090b;
+  --color-surface: #18181b;
+  --color-surface-2: #1f1f23;
+  --color-border: #27272a;
+  --color-foreground: #fafafa;
+  --color-muted: #a1a1aa;
+  --color-subtle: #71717a;
+  --color-cyan: #06b6d4;
+  --color-violet: #8b5cf6;
+  --color-success: #22c55e;
+  --color-warning: #f59e0b;
+  --color-danger: #ef4444;
+
+  --animate-pulse-ring: pulse-ring 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  @keyframes pulse-ring {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
+  }
+}
 
 :root {
-  color-scheme: light;
+  color-scheme: dark;
   -webkit-text-size-adjust: 100%;
-  font-family: Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
-  line-height: 1.5;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-}
-
-* {
-  box-sizing: border-box;
 }
 
 body {
-  margin: 0;
-  background: #fff;
+  background: var(--color-background);
+  color: var(--color-foreground);
+  font-family: var(--font-sans);
 }
 
-.starter {
-  position: relative;
-  min-height: 100vh;
-  overflow: hidden;
-  background: #fff;
+::selection {
+  background: rgb(6 182 212 / 0.35);
 }
 
-.starter-main {
-  display: flex;
-  min-height: 100vh;
-  width: 100%;
-  flex-direction: column;
-  align-items: center;
-  margin: 0 auto;
-  padding: 4rem 1.5rem;
-}
-
-.starter-panel {
-  width: 100%;
-  max-width: 48rem;
-}
-
-.starter-logo {
-  display: block;
-  height: 1.5rem;
-  width: auto;
-  margin-bottom: 2rem;
-  pointer-events: none;
-}
-
-.starter-body {
-  display: flex;
-  flex-direction: column;
-  gap: 2rem;
-  /* Tailwind zinc-500, so this renders identically to the React Router starter. */
-  color: oklch(0.552 0.016 285.938);
-}
-
-.starter-body p {
-  margin: 0;
-}
-
-.starter-steps {
-  display: flex;
-  flex-direction: column;
-  gap: 2rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.starter-steps li {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-}
-
-.starter-icon {
-  display: none;
-  height: 1rem;
-  width: 1rem;
-  flex-shrink: 0;
-}
-
-.starter-agents {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-}
-
-.starter-agents img {
-  display: block;
-  height: 1.25rem;
-  width: auto;
-  pointer-events: none;
-}
-
-.starter-rule {
-  height: 0;
-  margin: 0;
-  border: 0;
-  border-top: 1px solid rgb(24 24 27 / 10%);
-}
-
-.starter-links {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-  font-size: 0.875rem;
-  line-height: 1.25rem;
-}
-
-.starter-links a {
-  color: inherit;
-  text-decoration: none;
-}
-
-@media (min-width: 40rem) {
-  .starter-steps {
-    gap: 1rem;
+@layer components {
+  .glass {
+    background: rgb(24 24 27 / 0.6);
+    backdrop-filter: blur(16px) saturate(140%);
+    -webkit-backdrop-filter: blur(16px) saturate(140%);
+    border: 1px solid rgb(255 255 255 / 0.06);
   }
-
-  .starter-steps li {
-    flex-direction: row;
-    align-items: center;
+  .grid-bg {
+    background-image:
+      linear-gradient(rgb(255 255 255 / 0.035) 1px, transparent 1px),
+      linear-gradient(90deg, rgb(255 255 255 / 0.035) 1px, transparent 1px);
+    background-size: 48px 48px;
   }
-
-  .starter-icon {
-    display: block;
+  .text-gradient {
+    background: linear-gradient(90deg, var(--color-cyan), var(--color-violet));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
   }
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+}
 
-  .starter-links {
-    flex-direction: row;
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .print-area,
+  .print-area * {
+    visibility: visible;
+  }
+  .print-area {
+    position: fixed;
+    inset: 0;
+    background: #fff;
+    color: #000;
   }
 }
