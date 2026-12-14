@@ -11,7 +11,11 @@
   "routes": {
     "home": {
       "label": "Home",
-      "path": "/"
+      "path": "/",
+      "seo": {
+        "title": "GameZone - Book gaming stations in Mumbai & Bengaluru",
+        "description": "RTX 4090 battle stations, PS5 lounges, direct-drive sim pods and VR arenas. Reserve a slot in under a minute and walk straight in with your QR ticket."
+      }
     },
     "pos": {
       "label": "Staff POS",

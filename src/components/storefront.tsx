@@ -147,40 +147,44 @@ export function Storefront() {
       </section>
 
       {/* Pricing */}
-      {catalog ? (
-        <section id="pricing" className="mx-auto max-w-7xl px-4 py-16 sm:px-6">
-          <SectionTitle eyebrow="Rates" title="Simple hourly pricing" />
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-            {STATION_CATEGORIES.map((c) => {
-              const rates = catalog.stations.filter((s) => s.category === c).map((s) => s.hourlyRate);
-              if (!rates.length) return null;
-              return (
-                <Card key={c} className="p-5">
-                  <div className="text-sm text-muted">{CATEGORY_LABEL[c]}</div>
-                  <div className="mt-2 font-mono text-2xl font-bold tabular">
-                    {formatINR(Math.min(...rates))}
-                    <span className="text-sm font-normal text-subtle">/h</span>
-                  </div>
-                </Card>
-              );
-            })}
-          </div>
-          <p className="mt-4 flex flex-wrap gap-x-6 gap-y-1 text-sm text-muted">
-            {catalog.pricingRules
-              .filter((r) => r.active && r.type !== 'BASE_RATE')
-              .map((r) => (
-                <span key={r.id} className="inline-flex items-center gap-2">
-                  <Zap className={r.type === 'PEAK_HOUR' ? 'size-3.5 text-violet' : 'size-3.5 text-cyan'} />
-                  {r.name}: {adjustmentLabel(r)}
-                  {r.type === 'GROUP_PACKAGE'
-                    ? ` (${r.minHours}h+ on ${r.minStations}+ ${r.category ? CATEGORY_LABEL[r.category] : ''} stations)`.replace('  ', ' ')
-                    : ` (${scheduleLabel(r)})`}
-                </span>
-              ))}
-            <span>Prices exclude GST.</span>
-          </p>
-        </section>
-      ) : null}
+      <section id="pricing" className="mx-auto max-w-7xl px-4 py-16 sm:px-6">
+        <SectionTitle eyebrow="Rates" title="Simple hourly pricing" />
+        {catalog ? (
+          <>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              {STATION_CATEGORIES.map((c) => {
+                const rates = catalog.stations.filter((s) => s.category === c).map((s) => s.hourlyRate);
+                if (!rates.length) return null;
+                return (
+                  <Card key={c} className="p-5">
+                    <div className="text-sm text-muted">{CATEGORY_LABEL[c]}</div>
+                    <div className="mt-2 font-mono text-2xl font-bold tabular">
+                      {formatINR(Math.min(...rates))}
+                      <span className="text-sm font-normal text-subtle">/h</span>
+                    </div>
+                  </Card>
+                );
+              })}
+            </div>
+            <p className="mt-4 flex flex-wrap gap-x-6 gap-y-1 text-sm text-muted">
+              {catalog.pricingRules
+                .filter((r) => r.active && r.type !== 'BASE_RATE')
+                .map((r) => (
+                  <span key={r.id} className="inline-flex items-center gap-2">
+                    <Zap className={r.type === 'PEAK_HOUR' ? 'size-3.5 text-violet' : 'size-3.5 text-cyan'} />
+                    {r.name}: {adjustmentLabel(r)}
+                    {r.type === 'GROUP_PACKAGE'
+                      ? ` (${r.minHours}h+ on ${r.minStations}+ ${r.category ? CATEGORY_LABEL[r.category] : ''} stations)`.replace('  ', ' ')
+                      : ` (${scheduleLabel(r)})`}
+                  </span>
+                ))}
+              <span>Prices exclude GST.</span>
+            </p>
+          </>
+        ) : (
+          <div className="h-32 animate-pulse rounded-2xl bg-surface" />
+        )}
+      </section>
 
       {/* Tournaments */}
       <section id="tournaments" className="mx-auto max-w-7xl px-4 py-16 sm:px-6">
