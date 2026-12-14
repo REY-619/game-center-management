@@ -51,164 +51,166 @@ export function Storefront() {
     <div className="min-h-screen">
       <SiteHeader onBook={() => book()} />
 
-      {/* Hero */}
-      <section className="relative overflow-hidden">
-        <div className="grid-bg absolute inset-0 [mask-image:radial-gradient(ellipse_at_top,black_30%,transparent_75%)]" />
-        <div className="absolute -top-40 left-1/2 h-[480px] w-[900px] -translate-x-1/2 rounded-full bg-gradient-to-r from-cyan/25 to-violet/25 blur-[120px]" />
-        <div className="relative mx-auto max-w-7xl px-4 pb-20 pt-16 sm:px-6 lg:pt-24">
-          <Badge tone="cyan" className="mb-6">
-            <span className="size-1.5 animate-pulse-ring rounded-full bg-cyan" /> Live in Mumbai & Bengaluru
-          </Badge>
-          <h1 className="max-w-4xl text-4xl font-bold leading-[1.05] tracking-tight sm:text-6xl lg:text-7xl">
-            Book your rig. <span className="text-gradient">Own the night.</span>
-          </h1>
-          <p className="mt-6 max-w-2xl text-lg text-muted">
-            RTX 4090 battle stations, PS5 lounges, direct-drive sim pods and VR arenas. Reserve a slot in under a minute and walk straight in with your QR ticket.
-          </p>
-          <div className="mt-8 flex flex-wrap gap-3">
-            <Button size="lg" onClick={() => book()}>
-              Book a station <ArrowRight />
-            </Button>
-            <a href="#games" className="inline-flex h-12 items-center rounded-lg border border-border px-6 text-base hover:bg-surface-2">
-              Explore games
-            </a>
-          </div>
-
-          {/* Live counters */}
-          <div className="mt-14 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <Counter label="Stations free now" value={totals?.available} accent="text-success" />
-            <Counter label="Gamers playing" value={totals?.occupied} accent="text-cyan" />
-            <Counter label="Rigs across branches" value={totals?.total} accent="text-violet" />
-            <Counter label="Titles installed" value={catalog?.games.length} accent="text-foreground" />
-          </div>
-        </div>
-      </section>
-
-      {/* Branches */}
-      <section id="branches" className="mx-auto max-w-7xl px-4 py-16 sm:px-6">
-        <SectionTitle eyebrow="Locations" title="Pick your arena" />
-        <div className="grid gap-4 md:grid-cols-2">
-          {catalog
-            ? catalog.branches.map((b) => {
-                const stat = catalog.stats.find((s) => s.branchId === b.id)!;
-                const stations = catalog.stations.filter((s) => s.branchId === b.id);
-                return (
-                  <Card key={b.id} className="group relative overflow-hidden p-6">
-                    <div className="absolute right-0 top-0 h-32 w-32 rounded-full bg-cyan/10 blur-3xl transition group-hover:bg-violet/20" />
-                    <div className="relative flex items-start justify-between gap-4">
-                      <div>
-                        <h3 className="text-xl font-semibold">{b.name}</h3>
-                        <p className="mt-1 flex items-center gap-1.5 text-sm text-muted">
-                          <MapPin className="size-3.5" /> {b.address}, {b.city}
-                        </p>
-                      </div>
-                      <div className="text-right">
-                        <div className="font-mono text-3xl font-bold text-success tabular">
-                          {stat.available}
-                          <span className="text-base text-subtle">/{stat.total}</span>
-                        </div>
-                        <div className="text-[11px] uppercase tracking-wider text-subtle">free now</div>
-                      </div>
-                    </div>
-                    <div className="relative mt-5 flex flex-wrap gap-1.5">
-                      {stations.map((s) => (
-                        <span
-                          key={s.id}
-                          title={`${s.name} · ${s.status.toLowerCase()}`}
-                          className={cn(
-                            'h-2 w-6 rounded-full',
-                            s.status === 'AVAILABLE' && 'bg-success',
-                            s.status === 'OCCUPIED' && 'bg-danger/80',
-                            s.status === 'RESERVED' && 'bg-warning',
-                            s.status === 'MAINTENANCE' && 'bg-zinc-700',
-                          )}
-                        />
-                      ))}
-                    </div>
-                    <div className="relative mt-6 flex items-center justify-between">
-                      <span className="font-mono text-xs text-subtle">
-                        Open {b.operatingHours.open}–{b.operatingHours.close === '24:00' ? '00:00' : b.operatingHours.close}
-                      </span>
-                      <Button size="sm" variant="outline" onClick={() => book({ branchId: b.id })}>
-                        Book here <ArrowRight />
-                      </Button>
-                    </div>
-                  </Card>
-                );
-              })
-            : [0, 1].map((i) => <div key={i} className="h-52 animate-pulse rounded-2xl bg-surface" />)}
-        </div>
-      </section>
-
-      {/* Games */}
-      <section id="games" className="mx-auto max-w-7xl px-4 py-16 sm:px-6">
-        <SectionTitle eyebrow="Game explorer" title="What do you want to play?" />
-        {catalog ? <GameExplorer catalog={catalog} onSelect={setGameDetail} /> : <div className="h-96 animate-pulse rounded-2xl bg-surface" />}
-      </section>
-
-      {/* Pricing */}
-      <section id="pricing" className="mx-auto max-w-7xl px-4 py-16 sm:px-6">
-        <SectionTitle eyebrow="Rates" title="Simple hourly pricing" />
-        {catalog ? (
-          <>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-              {STATION_CATEGORIES.map((c) => {
-                const rates = catalog.stations.filter((s) => s.category === c).map((s) => s.hourlyRate);
-                if (!rates.length) return null;
-                return (
-                  <Card key={c} className="p-5">
-                    <div className="text-sm text-muted">{CATEGORY_LABEL[c]}</div>
-                    <div className="mt-2 font-mono text-2xl font-bold tabular">
-                      {formatINR(Math.min(...rates))}
-                      <span className="text-sm font-normal text-subtle">/h</span>
-                    </div>
-                  </Card>
-                );
-              })}
-            </div>
-            <p className="mt-4 flex flex-wrap gap-x-6 gap-y-1 text-sm text-muted">
-              {catalog.pricingRules
-                .filter((r) => r.active && r.type !== 'BASE_RATE')
-                .map((r) => (
-                  <span key={r.id} className="inline-flex items-center gap-2">
-                    <Zap className={r.type === 'PEAK_HOUR' ? 'size-3.5 text-violet' : 'size-3.5 text-cyan'} />
-                    {r.name}: {adjustmentLabel(r)}
-                    {r.type === 'GROUP_PACKAGE'
-                      ? ` (${r.minHours}h+ on ${r.minStations}+ ${r.category ? CATEGORY_LABEL[r.category] : ''} stations)`.replace('  ', ' ')
-                      : ` (${scheduleLabel(r)})`}
-                  </span>
-                ))}
-              <span>Prices exclude GST.</span>
+      <main>
+        {/* Hero */}
+        <section className="relative overflow-hidden">
+          <div className="grid-bg absolute inset-0 [mask-image:radial-gradient(ellipse_at_top,black_30%,transparent_75%)]" />
+          <div className="absolute -top-40 left-1/2 h-[480px] w-[900px] -translate-x-1/2 rounded-full bg-gradient-to-r from-cyan/25 to-violet/25 blur-[120px]" />
+          <div className="relative mx-auto max-w-7xl px-4 pb-20 pt-16 sm:px-6 lg:pt-24">
+            <Badge tone="cyan" className="mb-6">
+              <span className="size-1.5 animate-pulse-ring rounded-full bg-cyan" /> Live in Mumbai & Bengaluru
+            </Badge>
+            <h1 className="max-w-4xl text-4xl font-bold leading-[1.05] tracking-tight sm:text-6xl lg:text-7xl">
+              Book your rig. <span className="text-gradient">Own the night.</span>
+            </h1>
+            <p className="mt-6 max-w-2xl text-lg text-muted">
+              RTX 4090 battle stations, PS5 lounges, direct-drive sim pods and VR arenas. Reserve a slot in under a minute and walk straight in with your QR ticket.
             </p>
-          </>
-        ) : (
-          <div className="h-32 animate-pulse rounded-2xl bg-surface" />
-        )}
-      </section>
+            <div className="mt-8 flex flex-wrap gap-3">
+              <Button size="lg" onClick={() => book()}>
+                Book a station <ArrowRight />
+              </Button>
+              <a href="#games" className="inline-flex h-12 items-center rounded-lg border border-border px-6 text-base hover:bg-surface-2">
+                Explore games
+              </a>
+            </div>
 
-      {/* Tournaments */}
-      <section id="tournaments" className="mx-auto max-w-7xl px-4 py-16 sm:px-6">
-        <SectionTitle eyebrow="Compete" title="Tournament highlights" />
-        <div className="grid gap-4 md:grid-cols-3">
-          {TOURNAMENTS.map((t) => (
-            <Card key={t.title} className="relative overflow-hidden p-6">
-              <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-violet to-transparent" />
-              <Trophy className="size-5 text-violet" />
-              <h3 className="mt-4 text-lg font-semibold">{t.title}</h3>
-              <p className="mt-1 text-sm text-muted">
-                {t.date} · {t.branch}
-              </p>
-              <div className="mt-6 flex items-end justify-between">
-                <div>
-                  <div className="text-[11px] uppercase tracking-wider text-subtle">Prize pool</div>
-                  <div className="font-mono text-xl font-bold text-cyan">{t.prize}</div>
-                </div>
-                <Badge tone="violet">{t.slots}</Badge>
+            {/* Live counters */}
+            <div className="mt-14 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <Counter label="Stations free now" value={totals?.available} accent="text-success" />
+              <Counter label="Gamers playing" value={totals?.occupied} accent="text-cyan" />
+              <Counter label="Rigs across branches" value={totals?.total} accent="text-violet" />
+              <Counter label="Titles installed" value={catalog?.games.length} accent="text-foreground" />
+            </div>
+          </div>
+        </section>
+
+        {/* Branches */}
+        <section id="branches" className="mx-auto max-w-7xl px-4 py-16 sm:px-6">
+          <SectionTitle eyebrow="Locations" title="Pick your arena" />
+          <div className="grid gap-4 md:grid-cols-2">
+            {catalog
+              ? catalog.branches.map((b) => {
+                  const stat = catalog.stats.find((s) => s.branchId === b.id)!;
+                  const stations = catalog.stations.filter((s) => s.branchId === b.id);
+                  return (
+                    <Card key={b.id} className="group relative overflow-hidden p-6">
+                      <div className="absolute right-0 top-0 h-32 w-32 rounded-full bg-cyan/10 blur-3xl transition group-hover:bg-violet/20" />
+                      <div className="relative flex items-start justify-between gap-4">
+                        <div>
+                          <h3 className="text-xl font-semibold">{b.name}</h3>
+                          <p className="mt-1 flex items-center gap-1.5 text-sm text-muted">
+                            <MapPin className="size-3.5" /> {b.address}, {b.city}
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <div className="font-mono text-3xl font-bold text-success tabular">
+                            {stat.available}
+                            <span className="text-base text-subtle">/{stat.total}</span>
+                          </div>
+                          <div className="text-[11px] uppercase tracking-wider text-subtle">free now</div>
+                        </div>
+                      </div>
+                      <div className="relative mt-5 flex flex-wrap gap-1.5">
+                        {stations.map((s) => (
+                          <span
+                            key={s.id}
+                            title={`${s.name} · ${s.status.toLowerCase()}`}
+                            className={cn(
+                              'h-2 w-6 rounded-full',
+                              s.status === 'AVAILABLE' && 'bg-success',
+                              s.status === 'OCCUPIED' && 'bg-danger/80',
+                              s.status === 'RESERVED' && 'bg-warning',
+                              s.status === 'MAINTENANCE' && 'bg-zinc-700',
+                            )}
+                          />
+                        ))}
+                      </div>
+                      <div className="relative mt-6 flex items-center justify-between">
+                        <span className="font-mono text-xs text-subtle">
+                          Open {b.operatingHours.open}–{b.operatingHours.close === '24:00' ? '00:00' : b.operatingHours.close}
+                        </span>
+                        <Button size="sm" variant="outline" onClick={() => book({ branchId: b.id })}>
+                          Book here <ArrowRight />
+                        </Button>
+                      </div>
+                    </Card>
+                  );
+                })
+              : [0, 1].map((i) => <div key={i} className="h-52 animate-pulse rounded-2xl bg-surface" />)}
+          </div>
+        </section>
+
+        {/* Games */}
+        <section id="games" className="mx-auto max-w-7xl px-4 py-16 sm:px-6">
+          <SectionTitle eyebrow="Game explorer" title="What do you want to play?" />
+          {catalog ? <GameExplorer catalog={catalog} onSelect={setGameDetail} /> : <div className="h-96 animate-pulse rounded-2xl bg-surface" />}
+        </section>
+
+        {/* Pricing */}
+        <section id="pricing" className="mx-auto max-w-7xl px-4 py-16 sm:px-6">
+          <SectionTitle eyebrow="Rates" title="Simple hourly pricing" />
+          {catalog ? (
+            <>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                {STATION_CATEGORIES.map((c) => {
+                  const rates = catalog.stations.filter((s) => s.category === c).map((s) => s.hourlyRate);
+                  if (!rates.length) return null;
+                  return (
+                    <Card key={c} className="p-5">
+                      <div className="text-sm text-muted">{CATEGORY_LABEL[c]}</div>
+                      <div className="mt-2 font-mono text-2xl font-bold tabular">
+                        {formatINR(Math.min(...rates))}
+                        <span className="text-sm font-normal text-subtle">/h</span>
+                      </div>
+                    </Card>
+                  );
+                })}
               </div>
-            </Card>
-          ))}
-        </div>
-      </section>
+              <p className="mt-4 flex flex-wrap gap-x-6 gap-y-1 text-sm text-muted">
+                {catalog.pricingRules
+                  .filter((r) => r.active && r.type !== 'BASE_RATE')
+                  .map((r) => (
+                    <span key={r.id} className="inline-flex items-center gap-2">
+                      <Zap className={r.type === 'PEAK_HOUR' ? 'size-3.5 text-violet' : 'size-3.5 text-cyan'} />
+                      {r.name}: {adjustmentLabel(r)}
+                      {r.type === 'GROUP_PACKAGE'
+                        ? ` (${r.minHours}h+ on ${r.minStations}+ ${r.category ? CATEGORY_LABEL[r.category] : ''} stations)`.replace('  ', ' ')
+                        : ` (${scheduleLabel(r)})`}
+                    </span>
+                  ))}
+                <span>Prices exclude GST.</span>
+              </p>
+            </>
+          ) : (
+            <div className="h-32 animate-pulse rounded-2xl bg-surface" />
+          )}
+        </section>
+
+        {/* Tournaments */}
+        <section id="tournaments" className="mx-auto max-w-7xl px-4 py-16 sm:px-6">
+          <SectionTitle eyebrow="Compete" title="Tournament highlights" />
+          <div className="grid gap-4 md:grid-cols-3">
+            {TOURNAMENTS.map((t) => (
+              <Card key={t.title} className="relative overflow-hidden p-6">
+                <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-violet to-transparent" />
+                <Trophy className="size-5 text-violet" />
+                <h3 className="mt-4 text-lg font-semibold">{t.title}</h3>
+                <p className="mt-1 text-sm text-muted">
+                  {t.date} · {t.branch}
+                </p>
+                <div className="mt-6 flex items-end justify-between">
+                  <div>
+                    <div className="text-[11px] uppercase tracking-wider text-subtle">Prize pool</div>
+                    <div className="font-mono text-xl font-bold text-cyan">{t.prize}</div>
+                  </div>
+                  <Badge tone="violet">{t.slots}</Badge>
+                </div>
+              </Card>
+            ))}
+          </div>
+        </section>
+      </main>
 
       <footer className="mt-10 border-t border-border">
         <div className="mx-auto flex max-w-7xl flex-col gap-2 px-4 py-8 text-sm text-subtle sm:flex-row sm:justify-between sm:px-6">
